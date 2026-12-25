@@ -2,7 +2,7 @@
 from __future__ import annotations
 import sqlite3, os, json, hashlib, hmac, uuid, threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from cryptography.fernet import Fernet
 
@@ -159,3 +159,25 @@ class Store:
             if r["action"]!="opt-out":
                 c.execute("UPDATE conversations SET state=?,updated_at=? WHERE id=?",("write_pending" if uncertain else "human_review",now(),r["conversation_id"]))
             self._event(c,r["conversation_id"],"TMS_WRITE_UNKNOWN" if uncertain else "TMS_WRITE_REJECTED",{"action":r["action"],"code":error,"operation_id":oid})
+
+    def process_due_reminders(self,now_ts=None,reminder_text=None,reminder_minutes=45,handoff_minutes=60):
+        """Atomic due-job step, safe to invoke repeatedly; no external delivery."""
+        current=datetime.fromisoformat(now_ts or now())
+        counts={"reminded":0,"escalated":0}
+        with self.tx() as c:
+            rows=c.execute("SELECT * FROM conversations WHERE state='awaiting_reply' AND owner='agent'").fetchall()
+            for r in rows:
+                cid=r["id"]
+                if c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(r["tenant"],r["customer_hash"])).fetchone():continue
+                if c.execute("SELECT 1 FROM messages WHERE conversation_id=? AND sender='customer'",(cid,)).fetchone():continue
+                reminder=c.execute("SELECT at FROM timeline WHERE conversation_id=? AND event='REMINDER_SENT'",(cid,)).fetchone()
+                if reminder:
+                    if current >= datetime.fromisoformat(reminder["at"])+timedelta(minutes=handoff_minutes):
+                        c.execute("UPDATE conversations SET state='human_review',updated_at=? WHERE id=?",(current.isoformat(),cid))
+                        self._event(c,cid,"NO_REPLY_ESCALATED")
+                        counts["escalated"]+=1
+                elif current>=datetime.fromisoformat(r["created_at"])+timedelta(minutes=reminder_minutes):
+                    self._message(c,cid,"agent",reminder_text(r["lang"]),"reminder:"+cid)
+                    c.execute("INSERT INTO timeline(conversation_id,event,at,detail) VALUES(?,?,?,?)",(cid,"REMINDER_SENT",current.isoformat(),"{}"))
+                    counts["reminded"]+=1
+        return counts

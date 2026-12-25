@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, SecretStr
 from .store import Store
 from .service import Service, NotFound, Conflict
 from .tms import TmsClient, TmsError
+from .intent import configured_provider
 
 class StartRequest(BaseModel):
     awb: str=Field(min_length=1,max_length=100,pattern=r"^[A-Za-z0-9_-]+$")
@@ -20,9 +21,12 @@ def create_app(service=None,enable_eval=None):
     # Injectable service makes HTTP contract tests independent of the live TMS.
     @asynccontextmanager
     async def lifespan(app):
-        app.state.service=service or Service(Store(os.getenv("STATE_DIR",".state"),os.getenv("DATA_ENCRYPTION_KEY") or None))
-        yield
-    app=FastAPI(title="Dellivery NDR Rescue",version="0.1.0",lifespan=lifespan)
+        provider=configured_provider() if service is None else None
+        app.state.service=service or Service(Store(os.getenv("STATE_DIR",".state"),os.getenv("DATA_ENCRYPTION_KEY") or None),intent_provider=provider)
+        try:yield
+        finally:
+            if provider:provider.close()
+    app=FastAPI(title="Dellivery NDR Rescue",version="0.2.0",lifespan=lifespan)
     enabled=enable_eval if enable_eval is not None else os.getenv("ENABLE_EVAL_API","false").lower() in ("1","true","yes")
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):

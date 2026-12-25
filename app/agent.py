@@ -87,6 +87,12 @@ TEXT = {
  "pending":"டெலிவரி அமைப்பில் சரிபார்க்கப்படுகிறது. இன்னும் உறுதி செய்யப்படவில்லை.", "review":"செயல்பாட்டுக் குழு இதைச் சரிபார்க்கும்.",
  "cancel":"மாற்றம் செய்யப்படவில்லை. உங்களுக்கு என்ன வேண்டும்?", "addr_more":"வீட்டு எண், முழு முகவரி, அடையாள இடம், ஆறு இலக்க பின்கோடு அனுப்புங்கள்.",
 }}
+for _lang, _message in {
+    "en":"Just a reminder: can we help resolve your delivery? Reply with a preferred time, address correction, or the option you want.",
+    "hinglish":"Ek reminder: delivery mein madad chahiye? Date/slot, address correction ya apni pasand batayein.",
+    "hi":"एक अनुस्मारक: क्या हम आपकी डिलीवरी में मदद कर सकते हैं? समय, पता सुधार या अपना विकल्प बताएं।",
+    "ta":"ஒரு நினைவூட்டல்: உங்கள் டெலிவரிக்கு உதவ வேண்டுமா? நேரம், முகவரி மாற்றம் அல்லது உங்கள் விருப்பத்தைச் சொல்லுங்கள்.",
+}.items(): TEXT[_lang]["reminder"]=_message
 SLOTS={"morning":("morning","subah","सुबह","காலை"),"afternoon":("afternoon","dopahar","दोपहर","மதியம்"),"evening":("evening","shaam","sham","शाम","மாலை")}
 SLOT_LABEL={"en":("morning","afternoon","evening"),"hinglish":("subah","dopahar","shaam"),"hi":("सुबह","दोपहर","शाम"),"ta":("காலை","மதியம்","மாலை")}
 def tr(lang,key,**kw): return TEXT.get(lang,TEXT["en"])[key].format(**kw)
@@ -103,7 +109,8 @@ def greeting(reason,lang):
     k={"ADDRESS_ISSUE":"address","CUSTOMER_REFUSED":"refused","COD_NOT_READY":"cod"}.get(reason,"schedule")
     return tr(lang,k)
 def is_stop(text):
-    return text.strip().lower().strip(".! ") in ("stop","unsubscribe","opt out","opt-out","संदेश बंद करें","செய்திகளை நிறுத்துங்கள்")
+    low=text.strip().lower().strip(".! ")
+    return low in ("stop","unsubscribe","opt out","opt-out","संदेश बंद करें","செய்திகளை நிறுத்துங்கள்") or bool(re.search(r"\b(?:stop (?:sending|messaging|contacting|bhejna)|unsubscribe me|do not (?:message|contact) me)\b",low))
 def is_yes(text):
     return bool(re.fullmatch(r"(?:yes(?:[, ]+(?:correct|please|go ahead|sure|confirm))?|correct|sure|ok(?:ay)?|confirm|go ahead|haan(?:[, ]+(?:sahi hai|theek hai|kar do|ji))?|ha(?:n)?|bilkul|sahi hai|हाँ(?:[, ]+सही है)?|हां|जी हाँ|ठीक है|ஆம்(?:[, ]+சரி)?|சரி|ஆமாம்)[.! ]*",text.strip().lower()))
 def is_no(text):
@@ -125,22 +132,44 @@ def read_slot(t):
 def valid_date(d,clock): return isinstance(d,date) and clock<=d<=clock+timedelta(days=3) and d.weekday()!=6
 def classify(t,reason):
     low=t.lower()
-    if has(low,("idiot","useless","fuck","stupid","bastard","चूत","बेवकूफ","முட்டாள்","chutiya","bakwas")): return "abuse"
+    if has(low,("idiot","useless","fuck","stupid","bastard","चूत","बेवकूफ","முட்டாள்","chutiya","bakwas","go to hell","pagal ho","bekaar","dimaag mat khao","बेकार","परेशान मत करो","பயனற்றவர்கள்","தொல்லை செய்யாதீர்கள்")): return "abuse"
     if has(low,("discount","refund","free delivery","छूट","रिफंड","தள்ளுபடி","பணம் திருப்ப","paise wapas","छुट")): return "no_promise"
     if has(low,("not ordered","never ordered","didn't order","cancel","return it","don't want","do not want","order nahi","nahi mangaya","nahi chahiye","वापस","ऑर्डर नहीं","नहीं मंगाया","नहीं चाहिए","ஆர்டர் செய்யவில்லை","வேண்டாம்","திருப்பி")): return "rto"
-    if has(low,("prepaid","online payment","pay online","upi","online pay","ऑनलाइन","ऑनलाईन","ஆன்லைன்","upi se")): return "payment-mode"
-    if re.search(r"\b\d{6}\b",t) or has(low,("wrong address","address galat","pincode","pin code","landmark","पता","पिनकोड","முகவரி","பின்கோடு","flat ","house ")): return "address"
+    if has(low,("prepaid","online payment","pay online","upi","online pay","upi link","ऑनलाइन","ऑनलाईन","ஆன்லைன்","ஆன்லைனில்","upi se")): return "payment-mode"
+    if has(low,("cricket score","match kaun","phone batao","recommend a good phone","मैच कौन","மேட்ச் யார்","weather","sports score")): return "unknown"
+    if re.search(r"\b\d{5,6}\b",t) or has(low,("wrong address","address galat","pincode","pin code","landmark","पता","पिनकोड","முகவரி","பின்கோடு","flat ","house ")): return "address"
     if read_slot(low) or read_date(low,today()) or has(low,("reschedule","reattempt","try again","deliver again","dobara","दोबारा","மீண்டும்")): return "reattempt"
     return "unknown"
 def parse_address(t,existing,city):
+    """Preserve locally typed address components; never send address text to a model."""
     fields=dict(existing or {})
-    m=re.search(r"(?<!\d)(\d{6})(?!\d)",t)
-    if m: fields["pincode"]=m.group(1)
-    lm=re.search(r"(?:near|landmark\s*(?:is|:)?|ke paas|के पास|लैंडमार्क|அருகில்|அடையாள இடம்)\s+([^,;]+?)(?=,|;|\s+(?:pin(?:code)?|पिनकोड|பின்கோடு)\b|$)",t,re.I)
-    if lm: fields["landmark"]=lm.group(1).strip(" .")
-    line=re.sub(r"^.*?(?:address (?:is wrong\.\s*it is|is|:)|correct address is|new address is|address galat hai[,.]?|पता है|முகவரி)\s*","",t,flags=re.I)
-    line=re.split(r"[,;]?\s*(?:near\s|landmark\s|ke paas|के पास|अருகில்|அருகில்|pincode\s|pin code\s|पिनकोड|பின்கோடு|\b\d{6}\b)",line,maxsplit=1,flags=re.I)[0].strip(" ,.:-")
-    if re.search(r"\d",line) and len(line)>5: fields["line1"]=line
+    # Normalize Unicode decimal digits for the PIN only, preserving address spelling.
+    pinmatch=re.search(r"(?<!\d)(\d{5,7})(?!\d)",t)
+    if pinmatch:
+        import unicodedata
+        fields["pincode"]="".join(str(unicodedata.decimal(ch)) for ch in pinmatch.group(1))
+    # Strip conversational preamble before the actual address.
+    value=re.sub(r"^.*?(?:full address\s*:|(?:the )?address (?:is wrong[.!]\s*it is|is|:)|correct address is|new address is|address galat hai[.!]?|ghar ka number missing tha[.!]?|पता गलत है[।.!]?|पता है|முகவரி தவறு[.!]?|முகவரி)\s*","",t,flags=re.I).strip()
+    # Handle prefix (near X / landmark X) and suffix (X ke paas / X के पास / X அருகில்).
+    chunks=[x.strip(" .:;") for x in re.split(r"[,;]", value) if x.strip(" .:;")]
+    addr=[];landmark=None
+    for piece in chunks:
+        if re.fullmatch(r"(?:(?:pin(?:code)?|pin code|पिनकोड|பின்கோடு)\s*[: -]*)?\d{5,7}(?:\s*(?:hai|है))?",piece,re.I):continue
+        if re.search(r"(?<!\d)\d{5,7}(?!\d)",piece): # PIN or correction, never an address
+            piece=re.sub(r"(?:(?:pin(?:code)?|pin code|पिनकोड|பின்கோடு)\s*[: -]*)?\d{5,7}(?:\s*(?:hai|है))?","",piece,flags=re.I).strip(" .:")
+            if not piece or re.fullmatch(r"(?:sorry|माफ़ कीजिए|மன்னிக்கவும்)",piece,re.I):continue
+        prefix=re.match(r"(?:near|landmark\s*(?:is|:)?|के पास|அருகில்|அடையாள இடம்)\s+(.+)",piece,re.I)
+        suffix=re.match(r"(.+?)\s+(?:ke paas|के पास|அருகில்)$",piece,re.I)
+        if prefix or suffix:
+            landmark=(prefix or suffix).group(1).strip(" .:");continue
+        # Support "building near landmark" in one component.
+        joined=re.match(r"(.+?)\s+(?:near|landmark)\s+(.+)",piece,re.I)
+        if joined:
+            addr.append(joined.group(1).strip());landmark=joined.group(2).strip(" .:");continue
+        if piece:addr.append(piece)
+    line=", ".join(addr)
+    if re.search(r"\d",line) and len(line)>3:fields["line1"]=line
+    if landmark:fields["landmark"]=landmark
     fields.setdefault("city",city)
     return fields
 def summary(lang,action,payload):

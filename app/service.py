@@ -5,13 +5,15 @@ from datetime import date
 import threading
 from . import agent as a
 from .tms import TmsClient,TmsError
+from .intent import safe_context, ALLOWED
 
 class NotFound(Exception): pass
 class Conflict(Exception): pass
 
 class Service:
-    def __init__(self,store,client_factory=TmsClient,clock=a.today):
+    def __init__(self,store,client_factory=TmsClient,clock=a.today,intent_provider=None):
         self.store,self.client_factory,self.clock=store,client_factory,clock
+        self.intent_provider=intent_provider
         self.guard=threading.Lock(); self.locks=defaultdict(threading.RLock)
     def lock(self,cid):
         with self.guard: return self.locks[cid]
@@ -85,6 +87,8 @@ class Service:
             with self.lock(op["conversation_id"]):
                 results[oid]=self.execute(oid)
         return results
+    def process_due_reminders(self,now_ts=None):
+        return self.store.process_due_reminders(now_ts=now_ts,reminder_text=lambda lang:a.tr(lang,"reminder"))
     def turn(self,cid,text):
         with self.lock(cid):
             c=self.store.get(cid)
@@ -116,7 +120,13 @@ class Service:
                 oid=self.store.enqueue(cid,act,payload,c["revision"])
                 return self.execute(oid)
             if action=="unknown" and prior and c["state"]=="collecting":action=prior["action"]
-            if action=="unknown":return reply(a.tr(lang,"redirect"))
+            if action=="unknown" and self.intent_provider and not prior and not a.is_yes(text):
+                context=safe_context(text,lang,c["record"]["ndr"]["reason_code"])
+                if context.tokens:
+                    candidate=self.intent_provider.classify(context)
+                    if candidate in ALLOWED:action=candidate
+            if action=="no_promise":return reply(a.tr(lang,"no_promise"))
+            if action in ("unknown","redirect"):return reply(a.tr(lang,"redirect"))
             old=prior.get("payload",{}) if prior.get("action")==action else {}
             if action=="reattempt":
                 d=a.read_date(text.lower(),self.clock())
@@ -129,6 +139,9 @@ class Service:
                 payload["note"]="Customer confirmed via chat"
             elif action=="address":
                 payload=a.parse_address(text,old,c["record"]["ndr"]["address"]["city"])
+                if payload.get("pincode") and not (len(payload["pincode"])==6 and payload["pincode"].isascii() and payload["pincode"].isdigit()):
+                    payload.pop("pincode",None)
+                    return reply(a.tr(lang,"invalid_pin"),state="collecting",proposal={"action":action,"payload":payload})
                 if not all(payload.get(k) for k in ("line1","landmark","city","pincode")):
                     return reply(a.tr(lang,"addr_more"),state="collecting",proposal={"action":action,"payload":payload})
                 client=self.client_factory(c["record"]["api_key"])
