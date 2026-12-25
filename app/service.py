@@ -1,7 +1,7 @@
 """Single-process orchestration; persistent operation IDs survive process restarts."""
 from __future__ import annotations
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 import threading
 from . import agent as a
 from .tms import TmsClient,TmsError
@@ -24,15 +24,17 @@ class Service:
             ndr=next((row for row in entries if row["awb"]==awb and row.get("status","open")=="open"),None)
             if not ndr: raise NotFound()
             shipment=client.get_shipment(awb)
-            if shipment["status"] in ("REATTEMPT_SCHEDULED","RTO_CONFIRMED","DELIVERED"): raise Conflict()
-            lang=ndr.get("customer",{}).get("preferred_language") or "en"
-            if lang not in a.LANGS: lang="en"
-            cid,created=self.store.start(key,ndr,shipment,lang,a.greeting(ndr["reason_code"],lang))
+            cid,created=self.start_from_event(key,ndr,shipment)
             current=self.store.get(cid)
             if current["state"]=="opted_out" or self.store.suppressed(current["tenant"],current["customer_hash"]): return cid,[]
             messages=self.store.messages(cid)
             return cid,[m["text"] for m in messages if m["sender"]=="agent"][:1] if (created or current["state"]=="awaiting_reply") else []
         finally:client.close()
+    def start_from_event(self,key,ndr,shipment):
+        if shipment.get("awb")!=ndr["awb"] or shipment.get("status")!="NDR":raise Conflict()
+        lang=ndr.get("customer",{}).get("preferred_language") or "en"
+        if lang not in a.LANGS:lang="en"
+        return self.store.start(key,ndr,shipment,lang,a.greeting(ndr["reason_code"],lang))
     def ingest(self,key):
         client=self.client_factory(key)
         try:
@@ -43,15 +45,27 @@ class Service:
                 count+=1
             return count
         finally:client.close()
-    def execute(self,oid):
+    def execute(self,oid,*,background=False):
         op=self.store.operation(oid)
-        if op["state"]=="applied": return []
-        if op["state"]=="rejected": return []
+        if op["state"] not in ("pending","unknown"): return []
         c=self.store.get(op["conversation_id"]); lang=c["lang"]; action=op["action"]
-        if action!="opt-out" and self.store.suppressed(c["tenant"],c["customer_hash"]): return []
+        if action!="opt-out" and self.store.suppressed(c["tenant"],c["customer_hash"]):
+            self.store.defer_operation(oid,"CUSTOMER_SUPPRESSED")
+            return []
         client=self.client_factory(c["record"]["api_key"])
-        self.store.attempt(oid)
         try:
+            if background and (op["state"]=="unknown" or op["attempts"]>0):
+                try:
+                    observed=client.get_shipment(c["awb"])
+                    if self.reconciles(op,observed,c["awb"]):
+                        reply=a.success(lang,action,op["payload"])
+                        return [reply] if self.store.finish(oid,observed,reply,reconciled=True) else []
+                except TmsError:
+                    pass  # Use the original key only while the proposed action is still valid.
+            if background and action=="reattempt" and not a.valid_date(date.fromisoformat(op["payload"]["date"]),self.clock()):
+                self.store.defer_operation(oid,"STALE_REATTEMPT")
+                return []
+            self.store.attempt(oid)
             result=client.write(c["awb"],action,op["payload"],oid)
             if not self.matches(action,op["payload"],result,c["awb"]):
                 raise TmsError(502,"WRITE_RESPONSE_MISMATCH",uncertain=True)
@@ -67,9 +81,11 @@ class Service:
                     self.store.reply(c["id"],msg,dedupe="result:"+oid)
                     return [msg]
                 return []
-            msg=a.tr(lang,"pending" if uncertain else "review")
-            self.store.reply(c["id"],msg)
-            return [msg]
+            current=self.store.operation(oid)
+            msg=a.tr(lang,"pending" if current["state"]=="unknown" else "review")
+            dedupe=("pending:" if current["state"]=="unknown" else "review:")+oid
+            emitted=self.store.reply(c["id"],msg,dedupe=dedupe)
+            return [msg] if emitted else []
         finally:client.close()
     @staticmethod
     def matches(action,p,r,awb):
@@ -80,15 +96,28 @@ class Service:
         if action=="rto":return r.get("status")=="RTO_CONFIRMED"
         if action=="opt-out":return r.get("opted_out") is True
         return False
-    def recover(self):
+    @classmethod
+    def reconciles(cls,op,observed,awb):
+        if not cls.matches(op["action"],op["payload"],observed,awb):return False
+        event={"reattempt":"REATTEMPT_SCHEDULED","address":"ADDRESS_UPDATED","payment-mode":"PAYMENT_LINK_SENT","rto":"RTO_CONFIRMED","opt-out":"CUSTOMER_OPTED_OUT"}[op["action"]]
+        created=datetime.fromisoformat(op["created_at"])
+        for row in observed.get("timeline",[]):
+            try:
+                if row.get("event")==event and datetime.fromisoformat(row["at"].replace("Z","+00:00"))>=created:return True
+            except (ValueError,TypeError,KeyError,AttributeError):continue
+        return False
+    def recover(self,*,due_only=False,limit=None,tenant=None):
         results={}
-        for oid in self.store.pending():
+        for oid in self.store.pending(due_only=due_only,limit=None):
             op=self.store.operation(oid)
+            c=self.store.get(op["conversation_id"])
+            if tenant is not None and c["tenant"]!=tenant:continue
+            if limit is not None and len(results)>=limit:break
             with self.lock(op["conversation_id"]):
-                results[oid]=self.execute(oid)
+                results[oid]=self.execute(oid,background=True)
         return results
-    def process_due_reminders(self,now_ts=None):
-        return self.store.process_due_reminders(now_ts=now_ts,reminder_text=lambda lang:a.tr(lang,"reminder"))
+    def process_due_reminders(self,now_ts=None,*,reminder_minutes=45,handoff_minutes=60,tenant=None):
+        return self.store.process_due_reminders(now_ts=now_ts,reminder_text=lambda lang:a.tr(lang,"reminder"),reminder_minutes=reminder_minutes,handoff_minutes=handoff_minutes,tenant=tenant)
     def turn(self,cid,text):
         with self.lock(cid):
             c=self.store.get(cid)
@@ -104,7 +133,7 @@ class Service:
             self.store.inbound(cid,text)
             self.store.reply(cid,None,lang=lang)
             if c["state"]=="write_pending":
-                pending=self.store.pending(cid)
+                pending=self.store.pending(cid,due_only=True)
                 return self.execute(pending[0]) if pending else []
             prior=c["proposal"] or {}
             action=a.classify(text,c["record"]["ndr"]["reason_code"])

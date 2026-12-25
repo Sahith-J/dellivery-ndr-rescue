@@ -1,4 +1,4 @@
-# Dellivery NDR Rescue — backend milestone 2
+# Dellivery NDR Rescue — backend milestone 3
 
 A runnable FastAPI backend for the Dellivery forward-deployed engineering assignment. Uses the verified mock TMS, a local SQLite encrypted store, durable write journal, deterministic multilingual starter agent and required evaluation hooks.
 
@@ -57,7 +57,7 @@ Recovery: stop the API first, then `python -m scripts.recover` to retry durably 
 
 ## Milestone limitations and next steps
 
-This is **not** submission-ready. SQLite and process-local locks/limiter are deliberate local-development choices; use one Uvicorn worker, no concurrent recovery script, until PostgreSQL/Redis are added. Full poll-to-conversation ingestion, periodic reminder scheduler, human takeover, ops metrics/UI, chat UI, webhook receiver, automatic retry worker, per-brand policies and deployment remain to implement. Phase 2 adds an optional intent-only LLM fallback (disabled by default), the 300-case offline evaluation harness and a manually invokable reminder due-step. Address and intent parsing are starter heuristics, not production-quality NLU; the default rule-only mode makes no LLM calls. Optional fallback transmits an allowlisted set of generic tokens only. No direct payment confirmation or delivery claim. Current persistent journal retries original request and checks returned fields; richer GET-based ambiguous reconciliation is planned. No real WhatsApp or external messages.
+This is **not** submission-ready. SQLite and process-local locks/limiter are deliberate local-development choices; use one Uvicorn worker, no concurrent recovery script, until PostgreSQL/Redis are added. Human takeover, ops metrics/UI, chat UI, webhook receiver, per-brand policies and deployment remain to implement. Phase 3 adds persistent poll-to-conversation intake, periodic reminders and automatic recovery in one process. Phase 2 adds an optional intent-only LLM fallback (disabled by default), the 300-case offline evaluation harness and a manually invokable reminder due-step. Address and intent parsing are starter heuristics, not production-quality NLU; the default rule-only mode makes no LLM calls. Optional fallback transmits an allowlisted set of generic tokens only. No direct payment confirmation or delivery claim. Current persistent journal retries original request and checks returned fields; richer GET-based ambiguous reconciliation is planned. No real WhatsApp or external messages.
 
 Public repo: create a **new** public GitHub repository after brief unlock and push the local files. Never commit .state/, raw pilot data, API tokens, probe logs or customer details.
 
@@ -75,7 +75,7 @@ The 300 supplied customer cases can be replayed **without any TMS key or LLM key
 
 The default report is data/eval_report.json, with case IDs, action/field checks, languages, and timing; it contains no raw conversations or addresses. The offline serviceability simulator checks format only, not the actual delivery coverage. See docs/evaluation.md for measured baseline vs revised results and caveats. The 300 cases were used during development; 100% on them is not a hidden-test claim.
 
-A one-reminder then handoff due-step is implemented in Service.process_due_reminders(); Phase 3 must schedule it periodically and expose customer/ops channels. The default timings are 45 minutes and another 60 minutes. No extra messages after STOP.
+A one-reminder then handoff due-step is implemented in Service.process_due_reminders(); Phase 3 schedules it periodically when the optional background worker is enabled; customer/ops channels are next. The default timings are 45 minutes and another 60 minutes. No extra messages after STOP.
 
 ### Optional model
 Default: rule-only; no model API key required. For unknown intents only, a configured model may classify generic allowlisted lexical tokens; all addresses, phone numbers, IDs and arbitrary text are kept local, and explicit confirmation and business rules still govern writes. The model never executes TMS calls. Example generic configuration (replace all values with your trusted provider's actual values):
@@ -90,3 +90,31 @@ $env:LLM_API_KEY = "YOUR_MODEL_KEY"
 Optional INR price settings per million input/output tokens: LLM_INPUT_INR_PER_MILLION and LLM_OUTPUT_INR_PER_MILLION. Usage metrics are currently in-process; dashboard and durable cost aggregation are future work. The model adapter was tested with a mocked endpoint, not an actual paid model.
 
 Run all 25 tests with python -m unittest discover -v. Dependencies now include tzdata for Windows. Do not commit local dataset, reports containing private data, keys, or database.
+
+## Phase 3 — optional automatic background workflow
+
+Use a dedicated sandbox key. Stop any running server before the standalone smoke command, so the same local DB and per-key quota are not shared across processes.
+
+```powershell
+$env:TMS_API_KEY = "YOUR_DEDICATED_SANDBOX_KEY"
+$env:POLL_MAX_AGE_MINUTES = "0"
+.\.venv\Scripts\python.exe -m scripts.worker_once
+```
+
+One bounded tick reads one NDR page (up to 50) and imports up to three eligible shipments. It persists the cursor and encrypted inbox; repeat the command to resume the next page. This generates **local chat messages only**, not external customer communications. `POLL_MAX_AGE_MINUTES=0` includes seeded historical NDRs for demonstration; default is 120 minutes for fresh events. Existing conversations and terminal shipments are not contacted again. Output contains aggregate counters, not customer PII.
+
+Start continuous worker inside FastAPI:
+
+```powershell
+$env:ENABLE_BACKGROUND_WORKER = "true"
+$env:ENABLE_EVAL_API = "true"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Use exactly **one Uvicorn process** (no --workers, no --reload while doing live ingestion). Worker defaults to 15 seconds between finished ticks; each tick prioritizes pending writes and reminders, reads one page, then imports up to three. Env settings are in .env.example; values must be set as real environment variables (the project does not load .env automatically). Visit /healthz for aggregate background state. Set ENABLE_BACKGROUND_WORKER=false for manual eval or ordinary live smoke testing. Background start is disabled by default.
+
+When a response is lost, recovery checks GET shipment and relevant post-operation timeline event, and if it cannot establish matching state it uses the same stable idempotency key while the action is valid. Stale reattempt proposals and exhausted retries go to needs_review, no new key. Matching state is evidence of current outcome, not proof of which actor performed it. Recovery retries have exponential persisted delay, capped after five operation-level attempts (each TMS client call has bounded network retries). STOP suppresses further automated acknowledgement/reminders for the customer; already dispatched upstream writes cannot be undone.
+
+Live evidence: two bounded ticks against our isolated sandbox tenant retrieved 100 feed records and initiated four local conversations; cursor moved from page 1 to 2 to 3, with 96 inbox items pending. 37 tests passed and the phase 2 in-sample benchmark stayed 300/300. See docs/background.md.
+
+Limitations: process-local worker and limiter require one process; no production WhatsApp delivery, webhook receiver, UI or authenticated ops takeover yet. The conservative quota and per-shipment state checks cannot guarantee contact SLA for a 2,000-record historical backlog. Actual successful deliveries and payments are not measured by this phase.

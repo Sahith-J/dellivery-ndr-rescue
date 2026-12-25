@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS operations(
 CREATE TABLE IF NOT EXISTS timeline(
  id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
  event TEXT NOT NULL, at TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS ndr_inbox(
+ tenant TEXT NOT NULL, ndr_id TEXT NOT NULL, awb TEXT NOT NULL, event BLOB NOT NULL,
+ attempted_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+ next_retry_at TEXT, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(tenant,ndr_id));
+CREATE INDEX IF NOT EXISTS inbox_due ON ndr_inbox(tenant,state,next_retry_at,attempted_at);
+CREATE TABLE IF NOT EXISTS poll_cursor(
+ tenant TEXT PRIMARY KEY, next_page INTEGER NOT NULL DEFAULT 1, completed_scans INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS suppression(
  tenant TEXT NOT NULL, customer_hash TEXT NOT NULL, at TEXT NOT NULL,
  PRIMARY KEY(tenant,customer_hash));
@@ -46,7 +55,12 @@ class Store:
         self.crypto=Fernet(self.key)
         self.db=self.path/"pilot.sqlite"
         self.lock=threading.RLock()
-        with self.tx() as c: c.executescript(SCHEMA)
+        with self.tx() as c:
+            c.executescript(SCHEMA)
+            # Backward-compatible migration for Phase 1/2 SQLite databases.
+            cols={row["name"] for row in c.execute("PRAGMA table_info(operations)")}
+            if "next_retry_at" not in cols:
+                c.execute("ALTER TABLE operations ADD COLUMN next_retry_at TEXT")
         os.chmod(self.db,0o600)
 
     def seal(self,value): return self.crypto.encrypt(json.dumps(value,ensure_ascii=False,sort_keys=True).encode())
@@ -79,11 +93,14 @@ class Store:
         with self.tx() as c: return bool(c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(tenant,customer_hash)).fetchone())
     def start(self,api_key,ndr,shipment,lang,greeting):
         tenant=self.digest(api_key); phone=str(ndr.get("customer",{}).get("phone") or ndr["awb"])
-        customer_hash=self.digest("".join(x for x in phone if x.isdigit()) if phone.isdigit() or phone.startswith("+") else phone)
+        digits="".join(x for x in phone if x.isdigit())
+        customer_hash=self.digest(digits[-10:] if len(digits)>=10 else phone)
         with self.tx() as c:
             old=c.execute("SELECT id FROM conversations WHERE tenant=? AND ndr_id=?",(tenant,ndr["ndr_id"])).fetchone()
             if old: return old["id"],False
             cid=uid(); ts=now()
+            if shipment.get("opted_out"):
+                c.execute("INSERT OR IGNORE INTO suppression VALUES(?,?,?)",(tenant,customer_hash,ts))
             opted=bool(shipment.get("opted_out")) or bool(c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(tenant,customer_hash)).fetchone())
             state="opted_out" if opted else "awaiting_reply"
             record={"api_key":api_key,"ndr":ndr}
@@ -112,8 +129,10 @@ class Store:
             elif clear: c.execute("UPDATE conversations SET proposal=NULL WHERE id=?",(cid,))
             if outcome:
                 c.execute("UPDATE conversations SET outcome=?,resolved_at=? WHERE id=?",(outcome,now(),cid))
-            if text:
-                self._message(c,cid,"agent",text,dedupe); self._event(c,cid,"AGENT_MESSAGE")
+            if text and self._message(c,cid,"agent",text,dedupe):
+                self._event(c,cid,"AGENT_MESSAGE")
+                return True
+            return False
     def enqueue(self,cid,action,payload,revision,*,suppress=False):
         with self.tx() as c:
             r=c.execute("SELECT * FROM conversations WHERE id=?",(cid,)).fetchone()
@@ -131,41 +150,53 @@ class Store:
             r=c.execute("SELECT * FROM operations WHERE id=?",(oid,)).fetchone()
             if not r: return None
             d=dict(r); d["payload"]=self.unseal(d["payload"]); d["result"]=self.unseal(d["result"]); return d
-    def pending(self,cid=None):
+    def pending(self,cid=None,*,due_only=False,limit=None):
         with self.tx() as c:
             q="SELECT id FROM operations WHERE state IN ('pending','unknown')"; args=()
             if cid: q+=" AND conversation_id=?";args=(cid,)
-            return [r["id"] for r in c.execute(q+" ORDER BY created_at",args)]
+            if due_only:q+=" AND (next_retry_at IS NULL OR next_retry_at<=?)";args+= (now(),)
+            q+=" ORDER BY CASE WHEN action='opt-out' THEN 0 ELSE 1 END, created_at"
+            if limit is not None:q+=" LIMIT ?";args+=(limit,)
+            return [r["id"] for r in c.execute(q,args)]
     def attempt(self,oid):
         with self.tx() as c:
             c.execute("UPDATE operations SET attempts=attempts+1,updated_at=? WHERE id=?",(now(),oid))
-    def finish(self,oid,result,success_text):
+    def finish(self,oid,result,success_text,*,reconciled=False):
         with self.tx() as c:
             r=c.execute("SELECT * FROM operations WHERE id=?",(oid,)).fetchone()
             if r["state"]=="applied": return False
             cid=r["conversation_id"]; action=r["action"]; state="opted_out" if action=="opt-out" else "resolved"
-            current=c.execute("SELECT state FROM conversations WHERE id=?",(cid,)).fetchone()["state"]
+            current_row=c.execute("SELECT state,tenant,customer_hash FROM conversations WHERE id=?",(cid,)).fetchone()
+            current=current_row["state"]
+            suppressed=c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(current_row["tenant"],current_row["customer_hash"])).fetchone()
             c.execute("UPDATE operations SET state='applied',result=?,updated_at=? WHERE id=?",(self.seal(result),now(),oid))
             emitted=False
-            if current!="opted_out" or action=="opt-out":
+            if (current!="opted_out" and not suppressed) or action=="opt-out":
                 c.execute("UPDATE conversations SET state=?,outcome=?,resolved_at=?,updated_at=?,proposal=NULL WHERE id=?",(state,action,now(),now(),cid))
                 if success_text: emitted=self._message(c,cid,"agent",success_text,"result:"+oid)
-            self._event(c,cid,"TMS_WRITE_APPLIED",{"action":action,"operation_id":oid})
+            elif suppressed:
+                c.execute("UPDATE conversations SET state='opted_out',updated_at=? WHERE id=?",(now(),cid))
+            self._event(c,cid,"TMS_WRITE_APPLIED",{"action":action,"operation_id":oid,"reconciled":reconciled})
             return emitted
     def error(self,oid,error,uncertain):
         with self.tx() as c:
             r=c.execute("SELECT * FROM operations WHERE id=?",(oid,)).fetchone()
-            c.execute("UPDATE operations SET state=?,error_code=?,updated_at=? WHERE id=?",("unknown" if uncertain else "rejected",error,now(),oid))
+            exhausted=uncertain and r["attempts"]>=5
+            state="needs_review" if exhausted else "unknown" if uncertain else "rejected"
+            retry=(datetime.now(timezone.utc)+timedelta(seconds=min(300,15*2**max(0,r["attempts"]-1)))).isoformat() if state=="unknown" else None
+            c.execute("UPDATE operations SET state=?,error_code=?,updated_at=?,next_retry_at=? WHERE id=?",(state,error,now(),retry,oid))
             if r["action"]!="opt-out":
-                c.execute("UPDATE conversations SET state=?,updated_at=? WHERE id=?",("write_pending" if uncertain else "human_review",now(),r["conversation_id"]))
-            self._event(c,r["conversation_id"],"TMS_WRITE_UNKNOWN" if uncertain else "TMS_WRITE_REJECTED",{"action":r["action"],"code":error,"operation_id":oid})
+                c.execute("UPDATE conversations SET state=?,updated_at=? WHERE id=?",("write_pending" if state=="unknown" else "human_review",now(),r["conversation_id"]))
+            self._event(c,r["conversation_id"],"TMS_WRITE_NEEDS_REVIEW" if exhausted else "TMS_WRITE_UNKNOWN" if uncertain else "TMS_WRITE_REJECTED",{"action":r["action"],"code":error,"operation_id":oid})
 
-    def process_due_reminders(self,now_ts=None,reminder_text=None,reminder_minutes=45,handoff_minutes=60):
+    def process_due_reminders(self,now_ts=None,reminder_text=None,reminder_minutes=45,handoff_minutes=60,tenant=None):
         """Atomic due-job step, safe to invoke repeatedly; no external delivery."""
         current=datetime.fromisoformat(now_ts or now())
         counts={"reminded":0,"escalated":0}
         with self.tx() as c:
-            rows=c.execute("SELECT * FROM conversations WHERE state='awaiting_reply' AND owner='agent'").fetchall()
+            q="SELECT * FROM conversations WHERE state='awaiting_reply' AND owner='agent'";args=()
+            if tenant is not None:q+=" AND tenant=?";args=(tenant,)
+            rows=c.execute(q,args).fetchall()
             for r in rows:
                 cid=r["id"]
                 if c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(r["tenant"],r["customer_hash"])).fetchone():continue
@@ -181,3 +212,61 @@ class Store:
                     c.execute("INSERT INTO timeline(conversation_id,event,at,detail) VALUES(?,?,?,?)",(cid,"REMINDER_SENT",current.isoformat(),"{}"))
                     counts["reminded"]+=1
         return counts
+
+
+    def defer_operation(self,oid,code):
+        """Stop automated replay for safety; retain immutable key and audit history."""
+        with self.tx() as c:
+            r=c.execute("SELECT * FROM operations WHERE id=?",(oid,)).fetchone()
+            if not r or r["state"] not in ("pending","unknown"):return
+            c.execute("UPDATE operations SET state='needs_review',error_code=?,next_retry_at=NULL,updated_at=? WHERE id=?",(code,now(),oid))
+            c.execute("UPDATE conversations SET state='human_review',updated_at=? WHERE id=? AND state!='opted_out'",(now(),r["conversation_id"]))
+            self._event(c,r["conversation_id"],"TMS_WRITE_NEEDS_REVIEW",{"action":r["action"],"code":code,"operation_id":oid})
+
+    def cursor(self,tenant):
+        with self.tx() as c:
+            row=c.execute("SELECT next_page FROM poll_cursor WHERE tenant=?",(tenant,)).fetchone()
+            return row["next_page"] if row else 1
+
+    def enqueue_page(self,tenant,events,next_page):
+        """Durable queue and cursor advance in the same transaction."""
+        ts=now();inserted=0
+        with self.tx() as c:
+            for ndr in events:
+                if c.execute("SELECT 1 FROM conversations WHERE tenant=? AND ndr_id=?",(tenant,ndr["ndr_id"])).fetchone():continue
+                inserted+=c.execute("INSERT OR IGNORE INTO ndr_inbox(tenant,ndr_id,awb,event,attempted_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",(tenant,ndr["ndr_id"],ndr["awb"],self.seal(ndr),ndr["attempted_at"],ts,ts)).rowcount
+            c.execute("""INSERT INTO poll_cursor(tenant,next_page,completed_scans,updated_at) VALUES(?,?,?,?)
+                ON CONFLICT(tenant) DO UPDATE SET next_page=excluded.next_page,
+                completed_scans=poll_cursor.completed_scans+excluded.completed_scans,updated_at=excluded.updated_at""",
+                (tenant,next_page or 1,1 if next_page is None else 0,ts))
+        return inserted
+
+    def inbox_due(self,tenant,limit):
+        with self.tx() as c:
+            rows=c.execute("""SELECT * FROM ndr_inbox WHERE tenant=? AND state='pending'
+                AND (next_retry_at IS NULL OR next_retry_at<=?) ORDER BY attempted_at DESC,created_at LIMIT ?""",(tenant,now(),limit)).fetchall()
+            return [{**dict(r),"event":self.unseal(r["event"])} for r in rows]
+
+    def conversation_for_ndr(self,tenant,ndr_id):
+        with self.tx() as c:
+            row=c.execute("SELECT id FROM conversations WHERE tenant=? AND ndr_id=?",(tenant,ndr_id)).fetchone()
+            return row["id"] if row else None
+
+    def inbox_done(self,tenant,ndr_id,state="imported",error=None):
+        with self.tx() as c:
+            c.execute("UPDATE ndr_inbox SET state=?,error_code=?,updated_at=? WHERE tenant=? AND ndr_id=?",(state,error,now(),tenant,ndr_id))
+
+    def inbox_error(self,tenant,ndr_id,code,retry=True):
+        with self.tx() as c:
+            r=c.execute("SELECT attempts FROM ndr_inbox WHERE tenant=? AND ndr_id=?",(tenant,ndr_id)).fetchone()
+            attempts=r["attempts"]+1
+            state="pending" if retry and attempts<5 else "needs_review"
+            due=(datetime.now(timezone.utc)+timedelta(seconds=min(300,15*2**(attempts-1)))).isoformat() if state=="pending" else None
+            c.execute("UPDATE ndr_inbox SET state=?,attempts=?,next_retry_at=?,error_code=?,updated_at=? WHERE tenant=? AND ndr_id=?",(state,attempts,due,code,now(),tenant,ndr_id))
+
+    def worker_counts(self,tenant):
+        with self.tx() as c:
+            def counts(q,args):return {r["state"]:r["n"] for r in c.execute(q,args)}
+            return {"inbox":counts("SELECT state,count(*) n FROM ndr_inbox WHERE tenant=? GROUP BY state",(tenant,)),
+                    "conversations":counts("SELECT state,count(*) n FROM conversations WHERE tenant=? GROUP BY state",(tenant,)),
+                    "operations":counts("SELECT o.state,count(*) n FROM operations o JOIN conversations v ON v.id=o.conversation_id WHERE v.tenant=? GROUP BY o.state",(tenant,))}
