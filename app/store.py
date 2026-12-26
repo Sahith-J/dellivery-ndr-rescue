@@ -137,6 +137,22 @@ class Store:
                 self._event(c,cid,"AGENT_MESSAGE")
                 return True
             return False
+    def reject_pincode(self,cid,payload,lang,reason,retry_text,review_text,*,limit=3):
+        """Atomically track actual validation failures, retain the draft, and stop after the cap."""
+        with self.tx() as c:
+            count=c.execute("SELECT COUNT(*) FROM timeline WHERE conversation_id=? AND event='PINCODE_REJECTED'",(cid,)).fetchone()[0]+1
+            exhausted=count>=limit
+            state="human_review" if exhausted else "collecting"
+            text=review_text if exhausted else retry_text
+            proposal={"action":"address","payload":payload}
+            c.execute("UPDATE conversations SET state=?,lang=?,proposal=?,revision=revision+1,updated_at=? WHERE id=?",
+                      (state,lang,self.seal(proposal),now(),cid))
+            # Only reason and count enter the audit timeline, never the PIN or address.
+            self._event(c,cid,"PINCODE_REJECTED",{"reason":reason,"attempt":count,"limit":limit})
+            if exhausted:self._event(c,cid,"PINCODE_REVIEW_REQUIRED",{"reason":"PINCODE_RETRY_LIMIT","attempt":count})
+            if self._message(c,cid,"agent",text):self._event(c,cid,"AGENT_MESSAGE")
+            return text
+
     def enqueue(self,cid,action,payload,revision,*,suppress=False):
         with self.tx() as c:
             r=c.execute("SELECT * FROM conversations WHERE id=?",(cid,)).fetchone()

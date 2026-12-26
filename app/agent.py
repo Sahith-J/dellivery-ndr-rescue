@@ -93,6 +93,27 @@ for _lang, _message in {
     "hi":"एक अनुस्मारक: क्या हम आपकी डिलीवरी में मदद कर सकते हैं? समय, पता सुधार या अपना विकल्प बताएं।",
     "ta":"ஒரு நினைவூட்டல்: உங்கள் டெலிவரிக்கு உதவ வேண்டுமா? நேரம், முகவரி மாற்றம் அல்லது உங்கள் விருப்பத்தைச் சொல்லுங்கள்.",
 }.items(): TEXT[_lang]["reminder"]=_message
+# Distinguish data-entry errors, confirmed coverage limitations and exhausted retries.
+for _lang, (_format, _coverage, _review) in {
+    "en":(
+        "Please provide exactly six digits for the pincode.",
+        "That pincode is valid but not serviceable in the delivery system. If it was mistyped, please send the correct pincode.",
+        "I couldn't verify a serviceable pincode after three attempts. I've saved the address details for the operations desk to review. No address change has been made."),
+    "hinglish":(
+        "Kripya sirf 6 digits ka pincode bhejiye.",
+        "Pincode valid hai, lekin delivery system mein serviceable nahi hai. Agar galat type hua hai, toh sahi pincode bhejiye.",
+        "Teen attempts ke baad serviceable pincode verify nahi ho paya. Address details ops desk ke review ke liye save hain. Address update nahi hua hai."),
+    "hi":(
+        "कृपया ठीक छह अंकों का पिनकोड भेजें।",
+        "पिनकोड सही प्रारूप में है, लेकिन डिलीवरी सिस्टम में सेवा उपलब्ध नहीं है। अगर टाइप करने में गलती हुई है तो सही पिनकोड भेजें।",
+        "तीन प्रयासों के बाद भी पिनकोड सत्यापित नहीं हुआ। पता ऑपरेशंस डेस्क की समीक्षा के लिए सुरक्षित रखा गया है। पता बदला नहीं गया है।"),
+    "ta":(
+        "தயவுசெய்து சரியாக ஆறு இலக்கப் பின்கோடை அனுப்புங்கள்.",
+        "பின்கோடு சரியான வடிவத்தில் உள்ளது, ஆனால் டெலிவரி அமைப்பில் சேவை இல்லை. தவறாகத் தட்டச்சு செய்திருந்தால் சரியான பின்கோடை அனுப்புங்கள்.",
+        "மூன்று முயற்சிகளுக்குப் பிறகும் சேவை உள்ள பின்கோடை உறுதிப்படுத்த முடியவில்லை. முகவரி விவரங்கள் செயல்பாட்டுக் குழுவின் ஆய்வுக்காகச் சேமிக்கப்பட்டுள்ளன. முகவரி மாற்றப்படவில்லை."),
+}.items():
+    TEXT[_lang].update(bad_pin_format=_format,invalid_pin=_coverage,pin_review=_review)
+
 # Targeted, localized questions; retain the address draft between turns.
 ADDRESS_FIELDS={
     "en":{"line1":"your house/flat number and street address","landmark":"a nearby landmark","city":"your city","pincode":"your six-digit pincode"},

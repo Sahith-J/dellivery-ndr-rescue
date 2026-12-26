@@ -152,3 +152,9 @@ sandbox NDR exercised using the new chat API (duplicate confirmation caused exac
 one upstream reattempt timeline event). Interactive browser rendering could not be
 verified here because the installed Chromium executable was unavailable. See
 [docs/chat.md](docs/chat.md) for security assumptions, routes and manual UI checklist.
+
+### Sandbox pincode testing
+
+See [docs/pincode-testing.md](docs/pincode-testing.md) for live-verified test PINs
+and the bounded retry/human-review policy. These are test fixtures only; the
+agent checks live TMS serviceability and never substitutes a different PIN.

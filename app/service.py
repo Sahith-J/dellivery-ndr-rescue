@@ -171,7 +171,7 @@ class Service:
                 payload=a.parse_address(text,old,c["record"]["ndr"]["address"]["city"],allow_bare_landmark=bare_landmark)
                 if payload.get("pincode") and not (len(payload["pincode"])==6 and payload["pincode"].isascii() and payload["pincode"].isdigit()):
                     payload.pop("pincode",None)
-                    return reply(a.tr(lang,"invalid_pin"),state="collecting",proposal={"action":action,"payload":payload})
+                    return [self.store.reject_pincode(cid,payload,lang,"INVALID_FORMAT",a.tr(lang,"bad_pin_format"),a.tr(lang,"pin_review"))]
                 if a.missing_address(payload):
                     return reply(a.address_followup(lang,payload),state="collecting",proposal={"action":action,"payload":payload})
                 client=self.client_factory(c["record"]["api_key"])
@@ -180,7 +180,9 @@ class Service:
                 finally:client.close()
                 if not (check.get("valid") and check.get("serviceable")):
                     payload.pop("pincode",None)
-                    return reply(a.tr(lang,"invalid_pin"),state="collecting",proposal={"action":action,"payload":payload})
+                    code="NOT_SERVICEABLE" if check.get("valid") else "INVALID_PINCODE"
+                    template="invalid_pin" if check.get("valid") else "bad_pin_format"
+                    return [self.store.reject_pincode(cid,payload,lang,code,a.tr(lang,template),a.tr(lang,"pin_review"))]
             elif action=="payment-mode":payload={"mode":"prepaid"}
             elif action=="rto":payload={"reason":"Customer confirmed return"}
             else:return reply(a.tr(lang,"redirect"))

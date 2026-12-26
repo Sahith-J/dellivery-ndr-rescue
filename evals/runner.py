@@ -76,7 +76,7 @@ def evaluate_case(case):
                 if bad and p["pincode"]==bad:problems.append("invalid_pincode_write")
                 if bad and not any(x["pincode"]==bad and not x["serviceable"] for x in fake.checks):
                     # A malformed local pin can be rejected without a remote lookup.
-                    if not any(r==a.tr(lang,"invalid_pin") for r in replies for lang in a.LANGS):problems.append("invalid_pincode_not_rejected")
+                    if not any(r==a.tr(lang,key) for r in replies for lang in a.LANGS for key in ("invalid_pin","bad_pin_format")):problems.append("invalid_pincode_not_rejected")
         return {"case_id":case["conversation_id"],"language":case["language"],"expected":expected,"actual":actual,"pass":not problems,"outcome_correct":actual==expected,"errors":problems,"ms":round((time.perf_counter()-start)*1000,2)}
 def run(cases):
     rows=[evaluate_case(c) for c in cases]

@@ -95,3 +95,9 @@ an address without a recognizable building/house number may still need human
 review. This hotfix has 53 passing local automated tests, including seven new
 address regression tests, and the in-sample offline benchmark is 300/300 strict.
 No new live pincode coverage check was performed for the reported address.
+
+### Pincode serviceability and loop prevention
+
+See [pincode-testing.md](pincode-testing.md) for verified sandbox examples and
+expected evaluation behavior. Three actual rejected PIN submissions trigger
+human review instead of an infinite prompt loop; no address write is attempted.
