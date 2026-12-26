@@ -128,7 +128,7 @@ class Store:
             self._message(c,cid,"customer",text)
             self._event(c,cid,"CUSTOMER_MESSAGE")
             c.execute("UPDATE conversations SET updated_at=? WHERE id=?",(now(),cid))
-    def reply(self,cid,text,*,state=None,lang=None,proposal=None,clear=False,outcome=None,dedupe=None):
+    def reply(self,cid,text,*,state=None,lang=None,proposal=None,clear=False,outcome=None,dedupe=None,audit_event=None,audit_detail=None):
         with self.tx() as c:
             if state: c.execute("UPDATE conversations SET state=?,updated_at=? WHERE id=?",(state,now(),cid))
             if lang: c.execute("UPDATE conversations SET lang=? WHERE id=?",(lang,cid))
@@ -137,6 +137,7 @@ class Store:
             elif clear: c.execute("UPDATE conversations SET proposal=NULL WHERE id=?",(cid,))
             if outcome:
                 c.execute("UPDATE conversations SET outcome=?,resolved_at=? WHERE id=?",(outcome,now(),cid))
+            if audit_event:self._event(c,cid,audit_event,audit_detail)
             if text and self._message(c,cid,"agent",text,dedupe):
                 self._event(c,cid,"AGENT_MESSAGE")
                 return True
@@ -232,7 +233,7 @@ class Store:
                         self._event(c,cid,"NO_REPLY_ESCALATED")
                         counts["escalated"]+=1
                 elif current>=datetime.fromisoformat(r["created_at"])+timedelta(minutes=reminder_minutes):
-                    self._message(c,cid,"agent",reminder_text(r["lang"]),"reminder:"+cid)
+                    self._message(c,cid,"agent",reminder_text(r["lang"],self.unseal(r["record"])["ndr"].get("brand","")),"reminder:"+cid)
                     c.execute("INSERT INTO timeline(conversation_id,event,at,detail) VALUES(?,?,?,?)",(cid,"REMINDER_SENT",current.isoformat(),"{}"))
                     counts["reminded"]+=1
         return counts
@@ -359,7 +360,7 @@ class Store:
             return r,"blocked"
         return r,None
 
-    def ops_handoff(self,cid,tenant,*,takeover,text):
+    def ops_handoff(self,cid,tenant,*,takeover,text,lang=None):
         """Transition owner and persist announcement/audit atomically. Never resume an ambiguous write."""
         with self.tx() as c:
             r,error=self._ops_permitted(c,cid,tenant)
@@ -376,7 +377,7 @@ class Store:
                     return "unreconciled"
                 # Do not allow a stale "yes" after a handoff to trigger an old proposal.
                 c.execute("""UPDATE conversations SET owner='agent',state='awaiting_reply',proposal=NULL,
-                    revision=revision+1,updated_at=? WHERE id=?""",(now(),cid))
+                    revision=revision+1,lang=?,updated_at=? WHERE id=?""",(lang or r["lang"],now(),cid))
                 self._event(c,cid,"AGENT_RESUMED")
                 self._message(c,cid,"agent",text)
                 self._event(c,cid,"AGENT_MESSAGE")

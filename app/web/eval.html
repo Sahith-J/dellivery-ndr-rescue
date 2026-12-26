@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Dellivery | Evaluator playground</title><link rel="stylesheet" href="/assets/styles.css"><script defer src="/assets/eval.js"></script></head>
+<body class="demo-page"><header class="topbar"><div class="brand"><div class="brand-mark">d<span>.</span></div><div>Dellivery <small>Evaluator playground</small></div></div><a href="/" class="secondary">← Home</a></header><main class="demo-layout">
+<div class="demo-heading"><h1>Test the delivery agent.</h1><p>Use your own dedicated Dellivery TMS sandbox key. This does not use or expose the operator's tenant.</p></div>
+<section class="panel unlock"><form id="eval-form" class="unlock-form">
+<label for="key">Your sandbox TMS API key</label><input id="key" type="password" required autocomplete="off" placeholder="Enter your test tenant key">
+<label for="awb">Existing NDR shipment AWB (optional)</label><input id="awb" maxlength="100" autocomplete="off" placeholder="Leave blank to create a fresh synthetic NDR">
+<label for="reason">Synthetic failure reason</label><select id="reason"><option value="CUSTOMER_NOT_REACHABLE">Customer not reachable</option><option value="ADDRESS_ISSUE">Incorrect address</option><option value="FUTURE_DELIVERY_REQUESTED">Future delivery</option><option value="CUSTOMER_REFUSED">Customer refused</option><option value="COD_NOT_READY">Cash payment issue</option></select>
+<label for="language">Synthetic customer language</label><select id="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select>
+<button class="primary" id="start" type="submit">Start real sandbox chat →</button><div id="error" class="error" role="alert" hidden></div>
+</form><p class="sandbox-note">The key is sent only in the HTTPS request body and is stored encrypted by the backend for the authorized conversation. No key is placed in a URL. Use test credentials only.</p></section>
+</main></body></html>

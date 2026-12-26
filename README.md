@@ -1,4 +1,4 @@
-# Dellivery NDR Rescue — milestone 5
+# Dellivery NDR Rescue — milestone 6
 
 A runnable FastAPI application for the Dellivery forward-deployed engineering assignment. Uses the verified mock TMS, a local SQLite encrypted store, durable write journal, deterministic multilingual starter agent and required evaluation hooks.
 
@@ -58,7 +58,7 @@ Recovery: stop the API first, then `python -m scripts.recover` to retry durably 
 
 ## Milestone limitations and next steps
 
-This is **not** submission-ready. SQLite and process-local locks/limiter are deliberate local-development choices; use one Uvicorn worker, no concurrent recovery script, until PostgreSQL/Redis are added. The Phase 5 ops console supports tenant-scoped metrics, timelines and human takeover/resume. Webhook receiver, per-brand policies and final deployment remain to implement. Phase 3 adds persistent poll-to-conversation intake, periodic reminders and automatic recovery in one process. Phase 2 adds an optional intent-only LLM fallback (disabled by default), the 300-case offline evaluation harness and a manually invokable reminder due-step. Address and intent parsing are starter heuristics, not production-quality NLU; the default rule-only mode makes no LLM calls. Optional fallback transmits an allowlisted set of generic tokens only. No direct payment confirmation or delivery claim. Current persistent journal retries original request and checks returned fields; richer GET-based ambiguous reconciliation is planned. No real WhatsApp or external messages.
+This is a pilot implementation; the public deployment and final hosted acceptance must still be verified. SQLite and process-local locks/limiter are deliberate local-development choices; use one Uvicorn worker, no concurrent recovery script, until PostgreSQL/Redis are added. The Phase 5 ops console supports tenant-scoped metrics, timelines and human takeover/resume. Phase 6 adds per-brand policies and deployment packaging; the optional webhook receiver is not implemented. Phase 3 adds persistent poll-to-conversation intake, periodic reminders and automatic recovery in one process. Phase 2 adds an optional intent-only LLM fallback (disabled by default), the 300-case offline evaluation harness and a manually invokable reminder due-step. Address and intent parsing are starter heuristics, not production-quality NLU; the default rule-only mode makes no LLM calls. Optional fallback transmits an allowlisted set of generic tokens only. No direct payment confirmation or delivery claim. The persistent journal retries the original request, checks returned fields, and reconciles ambiguous writes against current shipment status and relevant timeline events. No real WhatsApp or external messages.
 
 Public repo: create a **new** public GitHub repository after brief unlock and push the local files. Never commit .state/, raw pilot data, API tokens, probe logs or customer details.
 
@@ -201,3 +201,39 @@ takeover → customer message → operator reply → resume → customer-confirm
 reattempt → read TMS, with exactly one reattempt timeline event.
 Interactive visual QA remains local because Chromium is unavailable in this
 environment.
+
+
+## Phase 6 — deployment and submission
+
+- [Deployment guide](docs/deployment.md): Docker, persistent data volume, Railway
+  free-only path, HTTPS, env flags, and live verification. Free hosts may sleep
+  or exhaust their allowance; no uptime guarantee. Do not submit the live link
+  until public readiness and deployed smoke succeed.
+- [Brand policies](docs/brand-policies.md): optional validated tone, allowed
+  actions and languages. Default preserves all four languages/resolution actions.
+- [Submission and walkthrough](docs/submission.md): three-line description,
+  acceptance checklist, scope and rollout metrics.
+
+Root page links to enabled customer/evaluator/ops interfaces; /eval-playground
+uses the tester's own sandbox key (no operator token needed). Exact evaluator
+hooks remain unchanged under ENABLE_EVAL_API=true.
+
+Local verification:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -v
+.\.venv\Scripts\python.exe -m scripts.deployed_smoke "http://127.0.0.1:8000"
+```
+
+To verify a deployed HTTPS origin against a fresh synthetic sandbox NDR:
+```powershell
+.\.venv\Scripts\python.exe -m scripts.deployed_smoke "https://YOUR-ACTUAL-DOMAIN" --live
+```
+The optional worker supports maintenance-only mode (WORKER_TMS_POLL_ENABLED=false)
+to conserve free hosting quota. Full TMS poll-to-conversation intake is available
+with WORKER_TMS_POLL_ENABLED=true. No work runs while the host is asleep.
+
+79 automated tests passed, including Phase 6 brand and deployment routes. The
+300 supplied conversations still pass offline strict field/outcome checks
+(300/300 in-sample). The new deployed_smoke --live and evaluator playground passed against a real localhost server and dedicated TMS sandbox. Docker runtime check is handled by CI; this executor has
+no Docker engine. No public deployment URL has been provisioned by this update.

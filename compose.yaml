@@ -1,0 +1,15 @@
+services:
+  ndr:
+    build: .
+    env_file: .env
+    environment:
+      STATE_DIR: /data
+      PORT: "8000"
+      REQUIRE_PERSISTENT_STATE: "true"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ndr_state:/data
+    restart: unless-stopped
+volumes:
+  ndr_state:

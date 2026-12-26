@@ -1,0 +1,14 @@
+{
+  "brands": {
+    "Example Fashion": {
+      "tone": "warm",
+      "allowed_actions": ["reattempt", "address", "rto"],
+      "languages": ["en", "hinglish", "hi", "ta"]
+    },
+    "Example Electronics": {
+      "tone": "formal",
+      "allowed_actions": ["reattempt", "address", "payment-mode"],
+      "languages": ["en", "hi", "ta"]
+    }
+  }
+}

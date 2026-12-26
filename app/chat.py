@@ -46,6 +46,7 @@ def snapshot(service,cid):
     # Only authorized chat sees its own messages; no name, phone, full AWB, address record, or API key.
     return {"conversation_id":cid,"state":state,"language":c["lang"],"owner":c["owner"],"outcome":c["outcome"],
             "brand":ndr.get("brand",""),"reason":ndr.get("reason_code",""),"awb_tail":c["awb"][-6:],
+            "allowed_actions":list(service.brand_policies.for_brand(ndr.get("brand","")).allowed_actions),
             "can_message":state not in TERMINAL or (state=="human_review" and c["owner"]=="human"),
             "can_opt_out":state!="opted_out","messages":store.messages(cid)}
 
@@ -61,7 +62,7 @@ def chat_router(*,demo_enabled=False,demo_token=None,tms_key=None):
             "Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options":"nosniff"})
     @router.get("/",include_in_schema=False)
-    def root():return pages("demo.html" if demo_enabled else "chat.html")
+    def root():return pages("landing.html")
     @router.get("/chat",include_in_schema=False)
     def chat_page():return pages("chat.html")
     @router.get("/demo",include_in_schema=False)

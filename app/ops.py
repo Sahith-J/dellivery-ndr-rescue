@@ -68,7 +68,7 @@ def ops_router(*,enabled=False,token=None,tms_key=None):
         return {"id":cid,"awb":c["awb"],"brand":ndr.get("brand",""),"reason":ndr.get("reason_code",""),
                 "language":c["lang"],"state":state,"owner":c["owner"],"outcome":c["outcome"],"created_at":c["created_at"],
                 "updated_at":c["updated_at"],"messages":store.messages(cid),"timeline":timeline,"journal":journal,
-                "draft":c["proposal"],"can_takeover":state not in TERMINAL and c["owner"]=="agent",
+                "draft":c["proposal"],"brand_policy":svc.brand_policies.for_brand(ndr.get("brand","")).summary(),"can_takeover":state not in TERMINAL and c["owner"]=="agent",
                 "can_resume":state=="human_review" and c["owner"]=="human" and not blocked,
                 "can_reply":state=="human_review" and c["owner"]=="human","unreconciled_write":blocked}
     @router.get("/ops",include_in_schema=False)
@@ -106,7 +106,8 @@ def ops_router(*,enabled=False,token=None,tms_key=None):
         svc,tenant=auth(request,authorization)
         with svc.lock(cid):
             c=scoped(svc,tenant,cid)
-            check_result(svc.store.ops_handoff(cid,tenant,takeover=False,text=a.greeting(c["record"]["ndr"]["reason_code"],c["lang"])))
+            ndr=c["record"]["ndr"];policy=svc.brand_policies.for_brand(ndr.get("brand",""));lang=policy.locale(c["lang"])
+            check_result(svc.store.ops_handoff(cid,tenant,takeover=False,text=policy.greeting(ndr["reason_code"],lang),lang=lang))
             return detail(svc,tenant,cid)
     @router.post("/api/ops/conversations/{cid}/messages")
     def human_reply(cid:str,body:HumanReply,request:Request,authorization:str|None=Header(None)):

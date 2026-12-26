@@ -10,3 +10,31 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -v
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t dellivery-ndr:test .
+      - name: Boot with persistent volume
+        run: |
+          docker volume create ndr-ci-state
+          docker run -d --name ndr-ci -p 127.0.0.1:8000:8000 -v ndr-ci-state:/data -e ENABLE_EVAL_API=true dellivery-ndr:test
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8000/healthz; then break; fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:8000/healthz | grep '"eval_enabled":true'
+          docker stop ndr-ci
+          docker rm ndr-ci
+          docker run -d --name ndr-ci-restart -p 127.0.0.1:8000:8000 -v ndr-ci-state:/data -e ENABLE_EVAL_API=true dellivery-ndr:test
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8000/healthz; then break; fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:8000/healthz | grep '"eval_enabled":true'
+      - if: always()
+        run: |
+          docker logs ndr-ci-restart || true
+          docker logs ndr-ci || true
+          docker rm -f ndr-ci ndr-ci-restart || true
+          docker volume rm ndr-ci-state || true

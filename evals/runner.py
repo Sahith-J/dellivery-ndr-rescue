@@ -82,7 +82,8 @@ def run(cases):
     rows=[evaluate_case(c) for c in cases]
     def stats(rs):
         return {"passed":sum(r["pass"] for r in rs),"outcome_correct":sum(r["outcome_correct"] for r in rs),"total":len(rs)}
-    return {"overall":stats(rows),"by_language":{k:stats([r for r in rows if r["language"]==k]) for k in sorted(set(r["language"] for r in rows))},
+    rescued=sum(r["actual"] in ("reattempt","address_update","prepaid") for r in rows)
+    return {"overall":stats(rows),"rescue_actions_initiated":rescued,"estimated_llm_cost_per_rescue_inr":0 if rescued else None,"by_language":{k:stats([r for r in rows if r["language"]==k]) for k in sorted(set(r["language"] for r in rows))},
             "by_action":{k:stats([r for r in rows if r["expected"]==k]) for k in sorted(set(r["expected"] for r in rows))},
             "errors":dict(Counter(e for r in rows for e in r["errors"])),"cases":rows,
             "clock":CLOCK.isoformat(),"offline_serviceability":"six ASCII digits except 000000; not real coverage", "cost_inr":0,"cost_basis":"rule-only, no LLM calls; excludes compute"}

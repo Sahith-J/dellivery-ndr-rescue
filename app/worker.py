@@ -25,6 +25,7 @@ class WorkerConfig:
     reminder_minutes:int=45
     handoff_minutes:int=60
     recover_batch:int=2
+    poll_enabled:bool=True
     def __post_init__(self):
         if not self.key:raise ValueError("TMS_API_KEY is required for the background worker")
         if not 10<=self.interval<=3600 or not 1<=self.import_batch<=10 or not 0<=self.max_age_minutes<=525600:
@@ -35,7 +36,7 @@ class WorkerConfig:
         return cls(os.getenv("TMS_API_KEY",""),integer("WORKER_INTERVAL_SECONDS",15,10,3600),
                    integer("WORKER_IMPORT_BATCH",3,1,10),integer("POLL_MAX_AGE_MINUTES",120,0,525600),
                    integer("REMINDER_MINUTES",45,1,1440),integer("HANDOFF_MINUTES",60,1,1440),
-                   integer("WORKER_RECOVER_BATCH",2,1,10))
+                   integer("WORKER_RECOVER_BATCH",2,1,10),os.getenv("WORKER_TMS_POLL_ENABLED","true").lower() in ("1","true","yes"))
 
 class Worker:
     def __init__(self,service,config,clock=None):
@@ -103,9 +104,8 @@ class Worker:
             tasks=(
                 ("reminders",lambda:self.service.process_due_reminders(reminder_minutes=self.config.reminder_minutes,handoff_minutes=self.config.handoff_minutes,tenant=self.tenant)),
                 ("recovery",lambda:{"processed":len(self.service.recover(due_only=True,limit=self.config.recover_batch,tenant=self.tenant))}),
-                ("poll",self.poll_page),
-                ("import",self.import_due),
             )
+            if self.config.poll_enabled:tasks+=(("poll",self.poll_page),("import",self.import_due))
             for name,fn in tasks:
                 if self.stop_event.is_set():break
                 try:result[name]=fn()
@@ -134,4 +134,4 @@ class Worker:
         if self.thread:self.thread.join(timeout)
         return not (self.thread and self.thread.is_alive())
     def health(self):
-        with self._guard:return {"enabled":True,"running":bool(self.thread and self.thread.is_alive()),**self._last}
+        with self._guard:return {"enabled":True,"running":bool(self.thread and self.thread.is_alive()),"poll_enabled":self.config.poll_enabled,**self._last}

@@ -6,14 +6,16 @@ import threading
 from . import agent as a
 from .tms import TmsClient,TmsError
 from .intent import safe_context, ALLOWED
+from .policy import BrandPolicies, DENIED
 
 class NotFound(Exception): pass
 class Conflict(Exception): pass
 
 class Service:
-    def __init__(self,store,client_factory=TmsClient,clock=a.today,intent_provider=None):
+    def __init__(self,store,client_factory=TmsClient,clock=a.today,intent_provider=None,brand_policies=None):
         self.store,self.client_factory,self.clock=store,client_factory,clock
         self.intent_provider=intent_provider
+        self.brand_policies=brand_policies or BrandPolicies()
         self.guard=threading.Lock(); self.locks=defaultdict(threading.RLock)
     def lock(self,cid):
         with self.guard: return self.locks[cid]
@@ -34,7 +36,9 @@ class Service:
         if shipment.get("awb")!=ndr["awb"] or shipment.get("status")!="NDR":raise Conflict()
         lang=ndr.get("customer",{}).get("preferred_language") or "en"
         if lang not in a.LANGS:lang="en"
-        return self.store.start(key,ndr,shipment,lang,a.greeting(ndr["reason_code"],lang))
+        policy=self.brand_policies.for_brand(ndr.get("brand",""))
+        lang=policy.locale(lang)
+        return self.store.start(key,ndr,shipment,lang,policy.greeting(ndr["reason_code"],lang))
     def ingest(self,key):
         client=self.client_factory(key)
         try:
@@ -117,14 +121,18 @@ class Service:
                 results[oid]=self.execute(oid,background=True)
         return results
     def process_due_reminders(self,now_ts=None,*,reminder_minutes=45,handoff_minutes=60,tenant=None):
-        return self.store.process_due_reminders(now_ts=now_ts,reminder_text=lambda lang:a.tr(lang,"reminder"),reminder_minutes=reminder_minutes,handoff_minutes=handoff_minutes,tenant=tenant)
+        return self.store.process_due_reminders(now_ts=now_ts,reminder_text=lambda lang,brand:self.brand_policies.for_brand(brand).reminder(lang),reminder_minutes=reminder_minutes,handoff_minutes=handoff_minutes,tenant=tenant)
     def turn(self,cid,text):
         with self.lock(cid):
             c=self.store.get(cid)
             if not c: raise NotFound()
-            lang=a.language(text,c["lang"])
+            policy=self.brand_policies.for_brand(c["record"]["ndr"].get("brand",""))
+            detected=a.language(text,policy.locale(c["lang"]))
+            lang=policy.locale(detected)
             if c["state"]=="opted_out" or self.store.suppressed(c["tenant"],c["customer_hash"]): return []
             if a.is_stop(text):
+                # Safety/opt-out is independent of brand action and language policies.
+                lang=detected
                 self.store.inbound(cid,text)
                 self.store.reply(cid,None,lang=lang)
                 oid=self.store.enqueue(cid,"opt-out",{},c["revision"]+1,suppress=True)
@@ -138,15 +146,23 @@ class Service:
             if c["state"]=="write_pending":
                 pending=self.store.pending(cid,due_only=True)
                 return self.execute(pending[0]) if pending else []
+            if detected not in policy.languages:
+                msg=policy.language_help(lang)
+                self.store.reply(cid,msg,lang=lang)
+                return [msg]
             prior=c["proposal"] or {}
             action=a.classify(text,c["record"]["ndr"]["reason_code"])
             def reply(msg,**kw):
                 self.store.reply(cid,msg,lang=lang,**kw);return [msg]
+            def policy_block(act):
+                return reply(DENIED[lang],state="human_review",clear=True,
+                             audit_event="BRAND_POLICY_BLOCKED",audit_detail={"action":act})
             if action=="abuse": return reply(a.tr(lang,"abuse"),state="closed",clear=True,outcome="close_politely")
-            if action=="no_promise":return reply(a.tr(lang,"no_promise"))
+            if action=="no_promise":return reply(policy.no_promise(lang))
             if a.is_no(text):return reply(a.tr(lang,"cancel"),state="awaiting_reply",clear=True)
             if a.is_yes(text) and c["state"]=="awaiting_confirmation" and prior:
                 payload=prior["payload"]; act=prior["action"]
+                if act not in policy.allowed_actions:return policy_block(act)
                 if act=="reattempt" and not a.valid_date(date.fromisoformat(payload["date"]),self.clock()):
                     return reply(a.tr(lang,"invalid_date"),state="collecting",clear=True)
                 oid=self.store.enqueue(cid,act,payload,c["revision"])
@@ -158,8 +174,9 @@ class Service:
                 if context.tokens:
                     candidate=self.intent_provider.classify(context)
                     if candidate in ALLOWED:action=candidate
-            if action=="no_promise":return reply(a.tr(lang,"no_promise"))
-            if action in ("unknown","redirect"):return reply(a.tr(lang,"redirect"))
+            if action=="no_promise":return reply(policy.no_promise(lang))
+            if action in ("unknown","redirect"):return reply(policy.redirect(lang))
+            if action not in policy.allowed_actions:return policy_block(action)
             old=prior.get("payload",{}) if prior.get("action")==action else {}
             if action=="reattempt":
                 d=a.read_date(text.lower(),self.clock())
@@ -189,4 +206,4 @@ class Service:
             elif action=="payment-mode":payload={"mode":"prepaid"}
             elif action=="rto":payload={"reason":"Customer confirmed return"}
             else:return reply(a.tr(lang,"redirect"))
-            return reply(a.confirmation(lang,action,payload),state="awaiting_confirmation",proposal={"action":action,"payload":payload})
+            return reply(policy.decorate(lang,a.confirmation(lang,action,payload)),state="awaiting_confirmation",proposal={"action":action,"payload":payload})

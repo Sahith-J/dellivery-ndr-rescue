@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import random
+import re
 import time
 import threading
 from collections import defaultdict, deque
@@ -93,6 +94,8 @@ class TmsClient:
                         code = response.json().get("error", {}).get("code", "HTTP_ERROR")
                     except (ValueError, AttributeError):
                         code = "HTTP_ERROR"
+                    if not isinstance(code,str) or not re.fullmatch(r"[A-Z0-9_]{1,64}",code):
+                        code="HTTP_ERROR"
                     status = response.status_code
                     last = TmsError(status, code, uncertain=method=="POST" and status>=500)
                     if status == 429:

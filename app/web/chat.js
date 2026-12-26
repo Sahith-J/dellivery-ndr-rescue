@@ -46,7 +46,7 @@ function render(data){
   lastFingerprint=fingerprint;
  }
  const h=hints[data.language]||hints.en;const list=$("suggestions");list.replaceChildren();list.hidden=!data.can_message||sending;
- if(!list.hidden){const options=data.state==="awaiting_confirmation"?[h.yes,h.no]:data.state==="awaiting_reply"?[h.slot,h.address,h.prepaid,h.rto]:[];
+ if(!list.hidden){const options=data.state==="awaiting_confirmation"?[h.yes,h.no]:data.state==="awaiting_reply"?[["reattempt",h.slot],["address",h.address],["payment-mode",h.prepaid],["rto",h.rto]].filter(([action])=>!data.allowed_actions||data.allowed_actions.includes(action)).map(([,text])=>text):[];
   list.hidden=options.length===0;for(const text of options){const b=element("button","suggestion",text);b.type="button";b.addEventListener("click",()=>{$("message").value=text;setControls();$("message").focus()});list.append(b)}
  }
  setControls();

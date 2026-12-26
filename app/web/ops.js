@@ -58,6 +58,7 @@ function renderDetail(d){
  const draft=$("draft");draft.replaceChildren();draft.hidden=!d.draft;
  if(d.draft){draft.append(el("strong","","Unconfirmed draft · "+label(d.draft.action)));for(const [k,v] of Object.entries(d.draft.payload||{})){if(typeof v==="string")draft.append(el("small","",label(k)+": "+v))}draft.append(el("small","","No write is authorized by this draft alone."))}
  $("journal").replaceChildren();
+ if(d.brand_policy){const policy=el("div","journal-card");policy.append(el("strong","","Brand policy · "+d.brand_policy.tone),el("small","","Allowed: "+d.brand_policy.allowed_actions.map(label).join(", ")),el("small","","Languages: "+d.brand_policy.languages.map(x=>languages[x]||x).join(", ")));$("journal").append(policy)}
  if(d.unreconciled_write){$("journal").append(el("div","notice error","Unreconciled operation. Do not send a replacement write or resume the agent until it is reconciled."))}
  if(!d.journal.length)$("journal").append(el("p","subtle","No TMS write has been attempted."));
  for(const o of d.journal){const card=el("div","journal-card");card.append(el("strong","",label(o.action)+" · "+label(o.state)),el("small","","Operation "+o.id),el("span","","Attempts: "+o.attempts),el("small","",fmt(o.updated_at)+(o.error_code?" · "+o.error_code:"")));$("journal").append(card)}
