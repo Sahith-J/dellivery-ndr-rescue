@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from .chat import chat_router, WEB
 from pydantic import BaseModel, Field, SecretStr
 from .store import Store
 from .service import Service, NotFound, Conflict
@@ -18,7 +20,7 @@ class StartRequest(BaseModel):
 class MessageRequest(BaseModel):
     text: str=Field(min_length=1,max_length=3000)
 
-def create_app(service=None,enable_eval=None,worker_config=None):
+def create_app(service=None,enable_eval=None,worker_config=None,*,demo_enabled=None,demo_token=None,demo_tms_key=None):
     # Injectable service makes HTTP contract tests independent of the live TMS.
     @asynccontextmanager
     async def lifespan(app):
@@ -32,8 +34,18 @@ def create_app(service=None,enable_eval=None,worker_config=None):
         finally:
             if worker:worker.stop()
             if provider:provider.close()
-    app=FastAPI(title="Dellivery NDR Rescue",version="0.3.0",lifespan=lifespan)
+    app=FastAPI(title="Dellivery NDR Rescue",version="0.4.0",lifespan=lifespan)
     enabled=enable_eval if enable_eval is not None else os.getenv("ENABLE_EVAL_API","false").lower() in ("1","true","yes")
+    demo_on=flag("ENABLE_CHAT_DEMO") if demo_enabled is None and service is None else bool(demo_enabled)
+    app.include_router(chat_router(demo_enabled=demo_on,demo_token=demo_token or os.getenv("DEMO_ACCESS_TOKEN"),tms_key=demo_tms_key or os.getenv("TMS_API_KEY")))
+    app.mount("/assets",StaticFiles(directory=WEB),name="assets")
+    @app.middleware("http")
+    async def private_api_headers(request,call_next):
+        response=await call_next(request)
+        if request.url.path.startswith(("/api/chat","/api/demo")):
+            response.headers["Cache-Control"]="no-store"
+            response.headers["Referrer-Policy"]="no-referrer"
+        return response
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
         # Avoid echoing raw credentials or customer text in validation errors.

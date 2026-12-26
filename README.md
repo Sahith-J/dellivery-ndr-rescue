@@ -1,6 +1,6 @@
-# Dellivery NDR Rescue — backend milestone 3
+# Dellivery NDR Rescue — milestone 4
 
-A runnable FastAPI backend for the Dellivery forward-deployed engineering assignment. Uses the verified mock TMS, a local SQLite encrypted store, durable write journal, deterministic multilingual starter agent and required evaluation hooks.
+A runnable FastAPI application for the Dellivery forward-deployed engineering assignment. Uses the verified mock TMS, a local SQLite encrypted store, durable write journal, deterministic multilingual starter agent and required evaluation hooks.
 
 ## Quick start (Windows PowerShell)
 
@@ -57,7 +57,7 @@ Recovery: stop the API first, then `python -m scripts.recover` to retry durably 
 
 ## Milestone limitations and next steps
 
-This is **not** submission-ready. SQLite and process-local locks/limiter are deliberate local-development choices; use one Uvicorn worker, no concurrent recovery script, until PostgreSQL/Redis are added. Human takeover, ops metrics/UI, chat UI, webhook receiver, per-brand policies and deployment remain to implement. Phase 3 adds persistent poll-to-conversation intake, periodic reminders and automatic recovery in one process. Phase 2 adds an optional intent-only LLM fallback (disabled by default), the 300-case offline evaluation harness and a manually invokable reminder due-step. Address and intent parsing are starter heuristics, not production-quality NLU; the default rule-only mode makes no LLM calls. Optional fallback transmits an allowlisted set of generic tokens only. No direct payment confirmation or delivery claim. Current persistent journal retries original request and checks returned fields; richer GET-based ambiguous reconciliation is planned. No real WhatsApp or external messages.
+This is **not** submission-ready. SQLite and process-local locks/limiter are deliberate local-development choices; use one Uvicorn worker, no concurrent recovery script, until PostgreSQL/Redis are added. Human takeover, ops metrics/UI, webhook receiver, per-brand policies and deployment remain to implement. Phase 3 adds persistent poll-to-conversation intake, periodic reminders and automatic recovery in one process. Phase 2 adds an optional intent-only LLM fallback (disabled by default), the 300-case offline evaluation harness and a manually invokable reminder due-step. Address and intent parsing are starter heuristics, not production-quality NLU; the default rule-only mode makes no LLM calls. Optional fallback transmits an allowlisted set of generic tokens only. No direct payment confirmation or delivery claim. Current persistent journal retries original request and checks returned fields; richer GET-based ambiguous reconciliation is planned. No real WhatsApp or external messages.
 
 Public repo: create a **new** public GitHub repository after brief unlock and push the local files. Never commit .state/, raw pilot data, API tokens, probe logs or customer details.
 
@@ -75,7 +75,7 @@ The 300 supplied customer cases can be replayed **without any TMS key or LLM key
 
 The default report is data/eval_report.json, with case IDs, action/field checks, languages, and timing; it contains no raw conversations or addresses. The offline serviceability simulator checks format only, not the actual delivery coverage. See docs/evaluation.md for measured baseline vs revised results and caveats. The 300 cases were used during development; 100% on them is not a hidden-test claim.
 
-A one-reminder then handoff due-step is implemented in Service.process_due_reminders(); Phase 3 schedules it periodically when the optional background worker is enabled; customer/ops channels are next. The default timings are 45 minutes and another 60 minutes. No extra messages after STOP.
+A one-reminder then handoff due-step is implemented in Service.process_due_reminders(); Phase 3 schedules it periodically when the optional background worker is enabled; the customer web chat is available in Phase 4; the ops console is next. The default timings are 45 minutes and another 60 minutes. No extra messages after STOP.
 
 ### Optional model
 Default: rule-only; no model API key required. For unknown intents only, a configured model may classify generic allowlisted lexical tokens; all addresses, phone numbers, IDs and arbitrary text are kept local, and explicit confirmation and business rules still govern writes. The model never executes TMS calls. Example generic configuration (replace all values with your trusted provider's actual values):
@@ -117,4 +117,38 @@ When a response is lost, recovery checks GET shipment and relevant post-operatio
 
 Live evidence: two bounded ticks against our isolated sandbox tenant retrieved 100 feed records and initiated four local conversations; cursor moved from page 1 to 2 to 3, with 96 inbox items pending. 37 tests passed and the phase 2 in-sample benchmark stayed 300/300. See docs/background.md.
 
-Limitations: process-local worker and limiter require one process; no production WhatsApp delivery, webhook receiver, UI or authenticated ops takeover yet. The conservative quota and per-shipment state checks cannot guarantee contact SLA for a 2,000-record historical backlog. Actual successful deliveries and payments are not measured by this phase.
+Limitations: process-local worker and limiter require one process; no production WhatsApp delivery, webhook receiver or authenticated ops takeover yet. The conservative quota and per-shipment state checks cannot guarantee contact SLA for a 2,000-record historical backlog. Actual successful deliveries and payments are not measured by this phase.
+
+## Phase 4 — customer web chat
+
+The same FastAPI server now serves a responsive chat interface and a protected demo
+launcher. No frontend dependencies or additional server are needed. Stop the old
+server first, then configure these real PowerShell environment variables:
+
+```powershell
+$env:TMS_API_KEY = "YOUR_DEDICATED_SANDBOX_KEY"
+$env:ENABLE_CHAT_DEMO = "true"
+$env:DEMO_ACCESS_TOKEN = [guid]::NewGuid().ToString("N")
+$env:ENABLE_BACKGROUND_WORKER = "false"
+Write-Host $env:DEMO_ACCESS_TOKEN
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000/demo, enter your locally displayed **demo access token**,
+select an NDR reason and language, then create and open the chat. Try an explicit
+future non-Sunday date followed by confirmation (e.g., "Yes, correct").
+Existing imported conversations can be opened from the launcher. To ingest new
+cases, enable the existing background worker in the same process.
+
+The launcher issues a 24-hour conversation-scoped bearer link. Keep the links and
+demo access token private. The TMS key is never supplied to the browser.
+The customer chat shows actual stored messages and polls for updates every three
+seconds. It uses the existing confirmation, write journal, opt-out and language
+logic. No real WhatsApp messages are sent. The evaluator API remains independently
+gated and unchanged.
+
+Verified: 46 automated tests, JavaScript syntax checks, and a fresh dedicated live
+sandbox NDR exercised using the new chat API (duplicate confirmation caused exactly
+one upstream reattempt timeline event). Interactive browser rendering could not be
+verified here because the installed Chromium executable was unavailable. See
+[docs/chat.md](docs/chat.md) for security assumptions, routes and manual UI checklist.

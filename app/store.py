@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS operations(
 CREATE TABLE IF NOT EXISTS timeline(
  id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
  event TEXT NOT NULL, at TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS chat_requests(
+ conversation_id TEXT NOT NULL REFERENCES conversations(id), request_id TEXT NOT NULL,
+ text_digest TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY(conversation_id,request_id));
 CREATE TABLE IF NOT EXISTS ndr_inbox(
  tenant TEXT NOT NULL, ndr_id TEXT NOT NULL, awb TEXT NOT NULL, event BLOB NOT NULL,
  attempted_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
@@ -270,3 +274,30 @@ class Store:
             return {"inbox":counts("SELECT state,count(*) n FROM ndr_inbox WHERE tenant=? GROUP BY state",(tenant,)),
                     "conversations":counts("SELECT state,count(*) n FROM conversations WHERE tenant=? GROUP BY state",(tenant,)),
                     "operations":counts("SELECT o.state,count(*) n FROM operations o JOIN conversations v ON v.id=o.conversation_id WHERE v.tenant=? GROUP BY o.state",(tenant,))}
+
+
+    def list_conversations(self,tenant,limit=100):
+        """Tenant-scoped launcher summaries; never serialize encrypted record or secret."""
+        with self.tx() as c:
+            rows=c.execute("SELECT id,awb,state,lang,owner,record,created_at,updated_at FROM conversations WHERE tenant=? ORDER BY created_at DESC LIMIT ?",(tenant,limit)).fetchall()
+            out=[]
+            for r in rows:
+                ndr=self.unseal(r["record"])["ndr"]
+                out.append({"id":r["id"],"awb_tail":r["awb"][-6:],"state":r["state"],"language":r["lang"],"owner":r["owner"],
+                            "brand":ndr.get("brand",""),"reason":ndr.get("reason_code",""),"created_at":r["created_at"],"updated_at":r["updated_at"]})
+            return out
+
+    def claim_chat_request(self,cid,request_id,text):
+        """Persist before invoking the agent. A duplicate cannot run the same turn twice."""
+        digest=self.digest("chat-message:"+text)
+        with self.tx() as c:
+            r=c.execute("SELECT state,text_digest FROM chat_requests WHERE conversation_id=? AND request_id=?",(cid,request_id)).fetchone()
+            if r:
+                if not hmac.compare_digest(r["text_digest"],digest):return "conflict"
+                return r["state"]
+            c.execute("INSERT INTO chat_requests VALUES(?,?,?,?,?)",(cid,request_id,digest,"processing",now()))
+            return "claimed"
+
+    def finish_chat_request(self,cid,request_id,state="done"):
+        with self.tx() as c:
+            c.execute("UPDATE chat_requests SET state=? WHERE conversation_id=? AND request_id=?",(state,cid,request_id))

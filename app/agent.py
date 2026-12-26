@@ -93,6 +93,29 @@ for _lang, _message in {
     "hi":"एक अनुस्मारक: क्या हम आपकी डिलीवरी में मदद कर सकते हैं? समय, पता सुधार या अपना विकल्प बताएं।",
     "ta":"ஒரு நினைவூட்டல்: உங்கள் டெலிவரிக்கு உதவ வேண்டுமா? நேரம், முகவரி மாற்றம் அல்லது உங்கள் விருப்பத்தைச் சொல்லுங்கள்.",
 }.items(): TEXT[_lang]["reminder"]=_message
+# Targeted, localized questions; retain the address draft between turns.
+ADDRESS_FIELDS={
+    "en":{"line1":"your house/flat number and street address","landmark":"a nearby landmark","city":"your city","pincode":"your six-digit pincode"},
+    "hinglish":{"line1":"house/flat number aur poora address","landmark":"paas ka landmark","city":"shehar","pincode":"6-digit pincode"},
+    "hi":{"line1":"घर/फ्लैट नंबर और पूरा पता","landmark":"पास का लैंडमार्क","city":"शहर","pincode":"छह अंकों का पिनकोड"},
+    "ta":{"line1":"வீட்டு எண் மற்றும் முழு முகவரி","landmark":"அருகிலுள்ள அடையாள இடம்","city":"நகரம்","pincode":"ஆறு இலக்க பின்கோடு"},
+}
+ADDRESS_FOLLOWUP={
+    "en":"Thank you, I've noted the details you provided. Please share {missing}.",
+    "hinglish":"Shukriya, aapki details note kar li hain. Kripya {missing} batayein.",
+    "hi":"धन्यवाद, आपकी जानकारी नोट कर ली है। कृपया {missing} बताएं।",
+    "ta":"நன்றி, நீங்கள் கொடுத்த விவரங்களைக் குறித்துள்ளேன். தயவுசெய்து {missing} சொல்லுங்கள்.",
+}
+def missing_address(fields):
+    return [k for k in ("line1","landmark","city","pincode")
+            if not fields.get(k) or (k=="line1" and not re.search(r"\d",fields[k]))]
+
+def address_followup(lang,fields):
+    missing=missing_address(fields)
+    if not any(fields.get(k) for k in ("line1","landmark","pincode")):
+        return tr(lang,"addr_more")
+    return ADDRESS_FOLLOWUP[lang].format(missing=", ".join(ADDRESS_FIELDS[lang][k] for k in missing))
+
 SLOTS={"morning":("morning","subah","सुबह","காலை"),"afternoon":("afternoon","dopahar","दोपहर","மதியம்"),"evening":("evening","shaam","sham","शाम","மாலை")}
 SLOT_LABEL={"en":("morning","afternoon","evening"),"hinglish":("subah","dopahar","shaam"),"hi":("सुबह","दोपहर","शाम"),"ta":("காலை","மதியம்","மாலை")}
 def tr(lang,key,**kw): return TEXT.get(lang,TEXT["en"])[key].format(**kw)
@@ -136,13 +159,24 @@ def classify(t,reason):
     if has(low,("discount","refund","free delivery","छूट","रिफंड","தள்ளுபடி","பணம் திருப்ப","paise wapas","छुट")): return "no_promise"
     if has(low,("not ordered","never ordered","didn't order","cancel","return it","don't want","do not want","order nahi","nahi mangaya","nahi chahiye","वापस","ऑर्डर नहीं","नहीं मंगाया","नहीं चाहिए","ஆர்டர் செய்யவில்லை","வேண்டாம்","திருப்பி")): return "rto"
     if has(low,("prepaid","online payment","pay online","upi","online pay","upi link","ऑनलाइन","ऑनलाईन","ஆன்லைன்","ஆன்லைனில்","upi se")): return "payment-mode"
-    if has(low,("cricket score","match kaun","phone batao","recommend a good phone","मैच कौन","மேட்ச் யார்","weather","sports score")): return "unknown"
-    if re.search(r"\b\d{5,6}\b",t) or has(low,("wrong address","address galat","pincode","pin code","landmark","पता","पिनकोड","முகவரி","பின்கோடு","flat ","house ")): return "address"
+    if has(low,("cricket score","match kaun","phone batao","recommend a good phone","मैच कौन","மேட்ச் யார்","weather","sports score")): return "redirect"
+    if re.search(r"\b\d{5,6}\b",t) or has(low,("wrong address","address galat","city:","pincode","pin code","landmark","पता","पिनकोड","முகவரி","பின்கோடு","flat ","house ")): return "address"
     if read_slot(low) or read_date(low,today()) or has(low,("reschedule","reattempt","try again","deliver again","dobara","दोबारा","மீண்டும்")): return "reattempt"
     return "unknown"
-def parse_address(t,existing,city):
+def parse_address(t,existing,city,*,allow_bare_landmark=False):
     """Preserve locally typed address components; never send address text to a model."""
     fields=dict(existing or {})
+    # If exactly a landmark is missing, the next short answer can be its name.
+    # Do not interpret acknowledgments, questions, or numeric PIN/house details as landmarks.
+    if allow_bare_landmark and missing_address(fields)==["landmark"]:
+        name=t.strip(" .:;")
+        if (2<=len(name)<=120 and any(ch.isalpha() for ch in name)
+            and not re.search(r"[?;,]|(?<!\d)\d{5,7}(?!\d)",name)
+            and not re.search(r"(?i)^(?:near|landmark|flat|house|city|address|pin(?:code)?|hello|hi|hey|thanks|thank you|not sure|i don.t know|no idea|what|why|how|where|please|yes|ok(?:ay)?)(?:\b|$)",name)
+            and not any(x in name.lower() for x in ("के पास","அருகில்","ke paas"))
+            and not is_yes(name) and not is_no(name)):
+            fields["landmark"]=name
+            return fields
     # Normalize Unicode decimal digits for the PIN only, preserving address spelling.
     pinmatch=re.search(r"(?<!\d)(\d{5,7})(?!\d)",t)
     if pinmatch:
@@ -156,10 +190,13 @@ def parse_address(t,existing,city):
     for piece in chunks:
         if re.fullmatch(r"(?:(?:pin(?:code)?|pin code|पिनकोड|பின்கோடு)\s*[: -]*)?\d{5,7}(?:\s*(?:hai|है))?",piece,re.I):continue
         if re.search(r"(?<!\d)\d{5,7}(?!\d)",piece): # PIN or correction, never an address
-            piece=re.sub(r"(?:(?:pin(?:code)?|pin code|पिनकोड|பின்கோடு)\s*[: -]*)?\d{5,7}(?:\s*(?:hai|है))?","",piece,flags=re.I).strip(" .:")
+            piece=re.sub(r"(?:(?:pin(?:code)?|pin code|पिनकोड|பின்கோடு)\s*[: -]*)?\d{5,7}(?:\s*(?:hai|है))?","",piece,flags=re.I).strip(" .:-–—")
             if not piece or re.fullmatch(r"(?:sorry|माफ़ कीजिए|மன்னிக்கவும்)",piece,re.I):continue
         prefix=re.match(r"(?:near|landmark\s*(?:is|:)?|के पास|அருகில்|அடையாள இடம்)\s+(.+)",piece,re.I)
         suffix=re.match(r"(.+?)\s+(?:ke paas|के पास|அருகில்)$",piece,re.I)
+        city_match=re.fullmatch(r"(?:city|शहर|நகரம்)\s*[:=]\s*(.+)",piece,re.I)
+        if city_match:
+            fields["city"]=city_match.group(1).strip();continue
         if prefix or suffix:
             landmark=(prefix or suffix).group(1).strip(" .:");continue
         # Support "building near landmark" in one component.
@@ -168,7 +205,15 @@ def parse_address(t,existing,city):
             addr.append(joined.group(1).strip());landmark=joined.group(2).strip(" .:");continue
         if piece:addr.append(piece)
     line=", ".join(addr)
-    if re.search(r"\d",line) and len(line)>3:fields["line1"]=line
+    previous=fields.get("line1","")
+    if re.search(r"\d",line) and (len(line)>3 or (previous and not re.search(r"\d",previous))):
+        # A house/flat number supplied later completes the stored locality.
+        if previous and not re.search(r"\d",previous) and re.fullmatch(r"(?:flat|house|door|plot|unit|h[. ]?no[.]?|घर|மனை|வீடு)?\s*(?:no[.]?\s*)?[#-]?\s*[\w/-]*\d[\w/-]*",line,re.I):
+            line=f"{line}, {previous}"
+        fields["line1"]=line
+    elif (len(addr)>=2 or (pinmatch and len(line)>3)) and not fields.get("line1"):
+        # Retain a multi-component locality draft even before the number arrives.
+        fields["line1"]=line
     if landmark:fields["landmark"]=landmark
     fields.setdefault("city",city)
     return fields

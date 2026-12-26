@@ -148,6 +148,7 @@ class Service:
                     return reply(a.tr(lang,"invalid_date"),state="collecting",clear=True)
                 oid=self.store.enqueue(cid,act,payload,c["revision"])
                 return self.execute(oid)
+            bare_landmark=(action=="unknown" and c["state"]=="collecting" and prior.get("action")=="address")
             if action=="unknown" and prior and c["state"]=="collecting":action=prior["action"]
             if action=="unknown" and self.intent_provider and not prior and not a.is_yes(text):
                 context=safe_context(text,lang,c["record"]["ndr"]["reason_code"])
@@ -167,12 +168,12 @@ class Service:
                 if not d or not slot:return reply(a.tr(lang,"date"),state="collecting",proposal={"action":action,"payload":payload})
                 payload["note"]="Customer confirmed via chat"
             elif action=="address":
-                payload=a.parse_address(text,old,c["record"]["ndr"]["address"]["city"])
+                payload=a.parse_address(text,old,c["record"]["ndr"]["address"]["city"],allow_bare_landmark=bare_landmark)
                 if payload.get("pincode") and not (len(payload["pincode"])==6 and payload["pincode"].isascii() and payload["pincode"].isdigit()):
                     payload.pop("pincode",None)
                     return reply(a.tr(lang,"invalid_pin"),state="collecting",proposal={"action":action,"payload":payload})
-                if not all(payload.get(k) for k in ("line1","landmark","city","pincode")):
-                    return reply(a.tr(lang,"addr_more"),state="collecting",proposal={"action":action,"payload":payload})
+                if a.missing_address(payload):
+                    return reply(a.address_followup(lang,payload),state="collecting",proposal={"action":action,"payload":payload})
                 client=self.client_factory(c["record"]["api_key"])
                 try: check=client.check_pincode(payload["pincode"])
                 except TmsError:return reply(a.tr(lang,"pending"),state="collecting",proposal={"action":action,"payload":payload})

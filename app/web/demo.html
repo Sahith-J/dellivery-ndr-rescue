@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Dellivery • Chat sandbox</title><link rel="stylesheet" href="/assets/styles.css"><script defer src="/assets/demo.js"></script></head>
+<body class="demo-page">
+<header class="topbar"><div class="brand"><div class="brand-mark">d<span>.</span></div><div>Dellivery <small>Delivery care</small></div></div><span class="top-note"><span class="live-dot"></span> TMS sandbox</span></header>
+<main class="demo-layout"><div class="demo-heading"><div class="eyebrow">DEVELOPER SANDBOX</div><h1>Delivery chat playground.</h1><p>Start a synthetic customer conversation or open a locally ingested NDR. Every confirmed action uses the configured sandbox tenant.</p></div>
+<section class="panel unlock" id="unlock"><div class="section-title"><div><h2>Unlock the playground</h2><p>Enter the demo access token from your local environment. Your TMS API key stays on the server.</p></div></div>
+<form id="unlock-form" class="unlock-form"><label for="token">Demo access token</label><input id="token" type="password" required autocomplete="off" minlength="16" placeholder="Paste your demo token"><button class="primary" type="submit">Unlock <span>→</span></button></form><div id="auth-error" class="error" role="alert" hidden></div></section>
+<section id="workspace" class="demo-grid" hidden>
+<article class="panel create-panel"><div class="eyebrow">NEW CONVERSATION</div><h2>Simulate a delivery failure</h2><p>Creates a fresh test NDR, then opens its customer chat.</p><form id="create-form">
+<label for="reason-select">Failure reason</label><select id="reason-select"><option value="CUSTOMER_NOT_REACHABLE">Customer not reachable</option><option value="ADDRESS_ISSUE">Incorrect address</option><option value="FUTURE_DELIVERY_REQUESTED">Future delivery requested</option><option value="CUSTOMER_REFUSED">Customer refused</option><option value="COD_NOT_READY">Cash payment unavailable</option></select>
+<label for="lang-select">Customer language</label><select id="lang-select"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी — Hindi</option><option value="ta">தமிழ் — Tamil</option></select>
+<button id="create" class="primary" type="submit">Create & open chat <span>→</span></button></form><div id="create-error" class="error" role="alert" hidden></div><div class="sandbox-note">Synthetic shipments only. No external WhatsApp messages are sent.</div></article>
+<article class="panel queue-panel"><div class="section-title"><div><div class="eyebrow">EXISTING CHATS</div><h2>Imported conversations</h2><p>Open a customer-scoped link for any conversation in your tenant.</p></div><button id="refresh" class="secondary" title="Refresh chats">↻ Refresh</button></div>
+<div id="queue" class="queue" aria-live="polite"><p class="empty">No conversations loaded.</p></div><div id="queue-error" class="error" role="alert" hidden></div></article>
+</section>
+</main><footer class="demo-footer">Dellivery NDR Rescue · Dedicated sandbox environment</footer>
+</body></html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><title>Dellivery • Delivery support</title>
+<link rel="stylesheet" href="/assets/styles.css"><script defer src="/assets/chat.js"></script>
+</head>
+<body class="chat-page">
+<header class="topbar"><div class="brand"><div class="brand-mark">d<span>.</span></div><div>Dellivery <small>Delivery care</small></div></div><span class="top-note"><span class="live-dot"></span> Secure delivery chat</span></header>
+<main class="chat-layout">
+  <aside class="shipment-panel">
+    <div class="eyebrow">YOUR SHIPMENT</div>
+    <div class="order-icon" aria-hidden="true">↗</div>
+    <h1>Let's get your delivery back on track.</h1>
+    <p class="intro">Tell us what works for you. We'll update the delivery system after you confirm.</p>
+    <div class="shipment-info" id="shipment-info" hidden>
+      <div class="detail"><span>Order from</span><strong id="merchant">—</strong></div>
+      <div class="detail"><span>Shipment</span><strong id="awb">—</strong></div>
+      <div class="detail"><span>Delivery issue</span><strong id="reason">—</strong></div>
+      <div class="detail"><span>Language</span><strong id="language">—</strong></div>
+    </div>
+    <div class="privacy"><span class="privacy-icon" aria-hidden="true">✓</span><div><strong>Your details stay private.</strong><p>Never share payment credentials, OTPs or banking passwords in this chat.</p></div></div>
+  </aside>
+  <section class="chat-window" aria-label="Delivery chat">
+    <div class="chat-top"><div class="agent-avatar">d<span>.</span></div><div class="agent-name"><strong>Dellivery support</strong><small id="agent-sub">Delivery assistant</small></div><span id="state-badge" class="status-pill">Connecting</span></div>
+    <div id="thread" class="thread" role="log" aria-live="polite" aria-relevant="additions">
+      <div class="welcome-state"><span class="spinner"></span><p>Opening your conversation…</p></div>
+    </div>
+    <div id="notice" class="chat-notice" role="status" hidden></div>
+    <div id="suggestions" class="suggestions" hidden></div>
+    <form id="compose" class="composer">
+      <label class="sr-only" for="message">Message</label>
+      <textarea id="message" maxlength="3000" rows="1" placeholder="Type a message…" disabled></textarea>
+      <button id="send" class="send" type="submit" title="Send message" aria-label="Send message" disabled>➤</button>
+    </form>
+    <div class="chat-footer"><span>Delivery support · Sandbox</span><button id="stop" class="text-button" disabled>Stop messages</button></div>
+  </section>
+</main>
+</body></html>
