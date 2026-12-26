@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Dellivery | Try the agent</title><link rel="stylesheet" href="/assets/styles.css"><script defer src="/assets/public-demo.js"></script></head>
+<body class="demo-page"><header class="topbar"><div class="brand"><div class="brand-mark">d<span>.</span></div><div>Dellivery <small>Public sandbox demo</small></div></div><a href="/" class="secondary">← Home</a></header><main class="demo-layout">
+<div class="demo-heading"><h1>Try the delivery agent.</h1><p>Choose a failure reason and language. A synthetic shipment will be created in a separate test tenant.</p></div>
+<section class="panel unlock"><form id="public-form" class="unlock-form">
+<label for="reason">Failure reason</label><select id="reason"><option value="CUSTOMER_NOT_REACHABLE">Customer not reachable</option><option value="ADDRESS_ISSUE">Incorrect address</option><option value="FUTURE_DELIVERY_REQUESTED">Future delivery</option><option value="CUSTOMER_REFUSED">Customer refused</option><option value="COD_NOT_READY">Cash payment issue</option></select>
+<label for="language">Customer language</label><select id="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select>
+<button class="primary" id="start" type="submit">Start demo chat →</button><div id="error" class="error" role="alert" hidden></div>
+</form><p class="sandbox-note">Use fictional details only. Actions update the sandbox, not real deliveries. Public demos have shared usage limits. For independent testing, use the <a href="/eval-playground">evaluator playground</a>.</p></section>
+</main></body></html>

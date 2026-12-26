@@ -141,6 +141,15 @@ class Service:
                 self.store.ops_human_inbound(cid,text,lang)
                 return []
             if c["state"] in ("resolved","closed","human_review") or c["owner"]!="agent": return []
+            public_turns=self.store.public_demo_turns(cid)
+            if public_turns is not None and public_turns>=25:
+                if c["state"]=="write_pending":return []  # Let the durable worker recover the pending write.
+                msg={"en":"This public demo has reached its conversation limit. Thank you for testing.",
+                     "hinglish":"Public demo ki message limit poori ho gayi. Dhanyavaad.",
+                     "hi":"इस सार्वजनिक डेमो की संदेश सीमा पूरी हो गई है। धन्यवाद।",
+                     "ta":"இந்த பொது டெமோவின் செய்தி வரம்பு முடிந்தது. நன்றி."}[lang]
+                self.store.reply(cid,msg,state="closed",clear=True,lang=lang,outcome="demo_limit",audit_event="PUBLIC_DEMO_LIMIT")
+                return [msg]
             self.store.inbound(cid,text)
             self.store.reply(cid,None,lang=lang)
             if c["state"]=="write_pending":
@@ -169,7 +178,7 @@ class Service:
                 return self.execute(oid)
             bare_landmark=(action=="unknown" and c["state"]=="collecting" and prior.get("action")=="address")
             if action=="unknown" and prior and c["state"]=="collecting":action=prior["action"]
-            if action=="unknown" and self.intent_provider and not prior and not a.is_yes(text):
+            if action=="unknown" and public_turns is None and self.intent_provider and not prior and not a.is_yes(text):
                 context=safe_context(text,lang,c["record"]["ndr"]["reason_code"])
                 if context.tokens:
                     candidate=self.intent_provider.classify(context)

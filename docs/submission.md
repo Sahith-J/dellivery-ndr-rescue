@@ -11,6 +11,7 @@ through 31 Jan. Links lock after submission.
 - [ ] Verify public HTTPS origin and /healthz from an unrelated device/network.
 - [ ] ENABLE_EVAL_API=true: run scripts.deployed_smoke base --live with dedicated key.
 - [ ] Verify /eval-playground is usable with evaluator's own test tenant.
+- [ ] Optional: verify /try uses an isolated, quota-bounded public-demo sandbox.
 - [ ] Verify /ops and /demo with their distinct private credentials.
 - [ ] Restart the hosted service and verify previous conversations survived.
 - [ ] Test unsupported PIN → third rejection → human review → human takeover.

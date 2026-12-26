@@ -141,3 +141,49 @@ individual RBAC. No real external WhatsApp, payment collection, refund/discount
 promises, or direct manual operator TMS overrides. Rescue actions are not proof
 of delivered parcels. No background service can run during host sleep or outage.
 Monitor health, logs without PII, remaining allowance, TMS errors and disk size.
+
+## Optional credential-free public demo
+
+The /try launcher is opt-in and uses a new, isolated sandbox tenant only.
+Generate a fresh key from the project root (prints the key privately):
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.tenant
+```
+
+After pushing the public-demo update, add **two** Railway service variables:
+
+```dotenv
+ENABLE_PUBLIC_DEMO=true
+PUBLIC_DEMO_TMS_API_KEY=NEW_SEPARATE_SANDBOX_KEY
+```
+
+Do not reuse TMS_API_KEY. Startup rejects matching configured operator keys.
+Do not change existing operator credentials, the mount or encryption key. The
+landing page exposes /try only when enabled. Reviewers choose reason/language
+and get a signed synthetic customer chat without entering a key. The standard
+/eval-playground and exact evaluator hooks are unchanged. No arbitrary AWB is
+accepted by the new launcher. Public demo state is separated from operator list
+and metrics. This is a synchronous reviewer-only sandbox; automatic intake,
+reminders and recovery worker are scoped to the configured operator tenant.
+
+Public admissions are serialized, capped globally at 8 per rolling hour,
+30 per rolling day and 300 for the lifetime of the application database.
+A repeated request reuses its conversation; failed admissions get at most
+three attempts with the same stable TMS idempotency key. Failed reservations
+count toward the quota. A demo chat accepts at most 25 ordinary customer
+turns, with STOP still permitted. Public demos do not invoke the optional LLM.
+These are basic pilot safeguards, not comprehensive DDoS protection. If the
+quota is exhausted, reviewers can use /eval-playground with their own key.
+Do not wipe the database to reset quotas. Disable ENABLE_PUBLIC_DEMO if needed.
+Public demo storage growth is bounded by admissions and ordinary turns, not
+by a guaranteed byte limit; keep monitoring usage. No external message is sent.
+
+After redeployment verify health reports public_demo_enabled=true; open /try,
+start a synthetic chat, confirm a valid slot, and reload its existing signed
+chat URL after a service restart to check persistence. Test only fictional
+details. Check Railway's storage and usage metrics; initial volume usage and
+SQLite WAL allocation can exceed actual database content. If investigating
+via an authorized service shell, `du -h /data` and
+`ls -lh /data/pilot.sqlite*` show file sizes without reading customer records.
+Never wipe or delete the persistent volume merely because storage rises.

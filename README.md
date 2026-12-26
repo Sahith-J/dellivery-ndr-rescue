@@ -237,3 +237,13 @@ with WORKER_TMS_POLL_ENABLED=true. No work runs while the host is asleep.
 300 supplied conversations still pass offline strict field/outcome checks
 (300/300 in-sample). The new deployed_smoke --live and evaluator playground passed against a real localhost server and dedicated TMS sandbox. Docker runtime check is handled by CI; this executor has
 no Docker engine. No public deployment URL has been provisioned by this update.
+
+### Optional public reviewer demo
+
+Set ENABLE_PUBLIC_DEMO=true and PUBLIC_DEMO_TMS_API_KEY to a newly generated,
+separate TMS sandbox tenant key. The landing page exposes /try: select a
+synthetic failure reason and language, then start a real sandbox chat with no
+credentials. Global persistent creation quotas, stable request IDs, scoped chat
+links, a 25-turn cap (STOP excepted) and no optional LLM calls limit public demo
+usage. This is not a replacement for the exact evaluation hooks or operator
+console. See docs/deployment.md for setup, quotas and free-host limitations.

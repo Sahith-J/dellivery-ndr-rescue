@@ -44,6 +44,11 @@ CREATE INDEX IF NOT EXISTS inbox_due ON ndr_inbox(tenant,state,next_retry_at,att
 CREATE TABLE IF NOT EXISTS poll_cursor(
  tenant TEXT PRIMARY KEY, next_page INTEGER NOT NULL DEFAULT 1, completed_scans INTEGER NOT NULL DEFAULT 0,
  updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS public_demo_requests(
+ request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 1, conversation_id TEXT REFERENCES conversations(id));
+CREATE INDEX IF NOT EXISTS public_demo_created ON public_demo_requests(created_at);
+CREATE INDEX IF NOT EXISTS public_demo_conversation ON public_demo_requests(conversation_id);
 CREATE TABLE IF NOT EXISTS suppression(
  tenant TEXT NOT NULL, customer_hash TEXT NOT NULL, at TEXT NOT NULL,
  PRIMARY KEY(tenant,customer_hash));
@@ -118,6 +123,30 @@ class Store:
                 self._message(c,cid,"agent",greeting,"greeting:"+cid)
                 self._event(c,cid,"CUSTOMER_CONTACTED")
             return cid,True
+    def reserve_public_demo(self,request_id,fingerprint,*,hourly=8,daily=30,total=300):
+        """Atomic global quota, including unsuccessful reservations; no IP or raw key stored."""
+        current=datetime.now(timezone.utc)
+        with self.tx() as c:
+            old=c.execute("SELECT * FROM public_demo_requests WHERE request_id=?",(request_id,)).fetchone()
+            if old:
+                if old["fingerprint"]!=fingerprint:return "conflict",None
+                if old["conversation_id"]:return "existing",old["conversation_id"]
+                if old["attempts"]>=3:return "limited",None
+                c.execute("UPDATE public_demo_requests SET attempts=attempts+1 WHERE request_id=?",(request_id,))
+                return "reserved",None
+            for cutoff,limit in ((current-timedelta(hours=1),hourly),(current-timedelta(days=1),daily)):
+                if c.execute("SELECT COUNT(*) FROM public_demo_requests WHERE created_at>=?",(cutoff.isoformat(),)).fetchone()[0]>=limit:return "limited",None
+            if c.execute("SELECT COUNT(*) FROM public_demo_requests").fetchone()[0]>=total:return "limited",None
+            c.execute("INSERT INTO public_demo_requests(request_id,fingerprint,created_at) VALUES(?,?,?)",(request_id,fingerprint,current.isoformat()))
+            return "reserved",None
+    def finish_public_demo(self,request_id,cid):
+        with self.tx() as c:
+            c.execute("UPDATE public_demo_requests SET conversation_id=? WHERE request_id=? AND conversation_id IS NULL",(cid,request_id))
+    def public_demo_turns(self,cid):
+        with self.tx() as c:
+            if not c.execute("SELECT 1 FROM public_demo_requests WHERE conversation_id=?",(cid,)).fetchone():return None
+            return c.execute("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND sender='customer'",(cid,)).fetchone()[0]
+
     def messages(self,cid):
         with self.tx() as c:
             return [{"sender":r["sender"],"text":self.unseal(r["text"]),"at":r["at"]} for r in c.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid",(cid,))]

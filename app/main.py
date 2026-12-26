@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse,FileResponse
 from fastapi.staticfiles import StaticFiles
 from .chat import chat_router, WEB, sign
 from .ops import ops_router
+from .public_demo import public_demo_router
 from pydantic import BaseModel, Field, SecretStr
 from .store import Store
 from .service import Service, NotFound, Conflict
@@ -30,7 +31,7 @@ class PlaygroundRequest(BaseModel):
 class MessageRequest(BaseModel):
     text: str=Field(min_length=1,max_length=3000)
 
-def create_app(service=None,enable_eval=None,worker_config=None,*,demo_enabled=None,demo_token=None,demo_tms_key=None,ops_enabled=None,ops_token=None,ops_tms_key=None):
+def create_app(service=None,enable_eval=None,worker_config=None,*,demo_enabled=None,demo_token=None,demo_tms_key=None,ops_enabled=None,ops_token=None,ops_tms_key=None,public_demo_enabled=None,public_demo_key=None):
     # Injectable service makes HTTP contract tests independent of the live TMS.
     @asynccontextmanager
     async def lifespan(app):
@@ -50,11 +51,14 @@ def create_app(service=None,enable_eval=None,worker_config=None,*,demo_enabled=N
     app.include_router(chat_router(demo_enabled=demo_on,demo_token=demo_token or os.getenv("DEMO_ACCESS_TOKEN"),tms_key=demo_tms_key or os.getenv("TMS_API_KEY")))
     ops_on=flag("ENABLE_OPS_CONSOLE") if ops_enabled is None and service is None else bool(ops_enabled)
     app.include_router(ops_router(enabled=ops_on,token=ops_token or os.getenv("OPS_ACCESS_TOKEN"),tms_key=ops_tms_key or os.getenv("TMS_API_KEY")))
+    public_on=flag("ENABLE_PUBLIC_DEMO") if public_demo_enabled is None and service is None else bool(public_demo_enabled)
+    app.include_router(public_demo_router(enabled=public_on,key=public_demo_key or os.getenv("PUBLIC_DEMO_TMS_API_KEY"),
+        operator_keys=(os.getenv("TMS_API_KEY"),demo_tms_key,ops_tms_key)))
     app.mount("/assets",StaticFiles(directory=WEB),name="assets")
     @app.middleware("http")
     async def private_api_headers(request,call_next):
         response=await call_next(request)
-        if request.url.path.startswith(("/api/chat","/api/demo","/api/ops","/api/eval")):
+        if request.url.path.startswith(("/api/chat","/api/demo","/api/ops","/api/eval","/api/public-demo")):
             response.headers["Cache-Control"]="no-store"
             response.headers["Referrer-Policy"]="no-referrer"
         return response
@@ -65,7 +69,7 @@ def create_app(service=None,enable_eval=None,worker_config=None,*,demo_enabled=N
     @app.get("/healthz")
     def health():
         worker=app.state.worker
-        return {"status":"ok","eval_enabled":enabled,"demo_enabled":demo_on,"ops_enabled":ops_on,"background":worker.health() if worker else {"enabled":False}}
+        return {"status":"ok","eval_enabled":enabled,"demo_enabled":demo_on,"ops_enabled":ops_on,"public_demo_enabled":public_on,"background":worker.health() if worker else {"enabled":False}}
 
     def handle(e):
         if isinstance(e,NotFound): return HTTPException(404,"Open conversation or NDR not found")
