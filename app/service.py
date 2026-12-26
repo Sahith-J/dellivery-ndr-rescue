@@ -129,6 +129,9 @@ class Service:
                 self.store.reply(cid,None,lang=lang)
                 oid=self.store.enqueue(cid,"opt-out",{},c["revision"]+1,suppress=True)
                 return self.execute(oid)
+            if c["owner"]=="human" and c["state"]=="human_review":
+                self.store.ops_human_inbound(cid,text,lang)
+                return []
             if c["state"] in ("resolved","closed","human_review") or c["owner"]!="agent": return []
             self.store.inbound(cid,text)
             self.store.reply(cid,None,lang=lang)

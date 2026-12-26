@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Dellivery | Operations workspace</title><link rel="stylesheet" href="/assets/ops.css"><script defer src="/assets/ops.js"></script></head>
+<body>
+<header class="header"><a class="brand" href="/ops" aria-label="Dellivery operations"><span class="mark">d.</span><span>Dellivery<small>Operations</small></span></a><div class="header-right"><span id="connection" class="connection"><i></i> Locked</span><a class="link" href="/demo" target="_blank" rel="noopener noreferrer">Sandbox chat</a><button id="logout" class="plain" hidden>Lock</button></div></header>
+<main>
+<section id="login" class="login"><div class="login-brand"><div class="mark large">d.</div><h1>Delivery control desk</h1><p>Monitor failed shipments, review customer conversations and take over from automation.</p></div><form id="login-form"><h2>Operator access</h2><label for="ops-token">Operations access token</label><input id="ops-token" type="password" autocomplete="off" minlength="16" required placeholder="Enter your operator token"><button class="primary" type="submit">Open workspace <span>→</span></button><p class="subtle">Tenant credentials stay on the server.</p><div id="login-error" class="notice error" role="alert" hidden></div></form></section>
+<section id="workspace" hidden>
+<div class="overview-head"><div><h1>NDR operations</h1><div class="subtle">Monitor and resolve delivery exceptions across your sandbox tenant.</div></div><div class="overview-actions"><span id="sync" class="subtle">Waiting for data</span><button id="reload" class="secondary">↻ Refresh</button></div></div>
+<div class="metrics" aria-label="Tenant metrics">
+<div class="metric"><div>Contacted</div><strong id="m-contacted">—</strong><small>Local outreach initiated</small></div>
+<div class="metric"><div>Resolved</div><strong id="m-resolved">—</strong><small>Confirmed TMS outcomes</small></div>
+<div class="metric rescue"><div>Rescue initiated</div><strong id="m-rescue">—</strong><small id="m-rescue-count">Of contacted shipments</small></div>
+<div class="metric"><div>Avg. time to resolve</div><strong id="m-time">—</strong><small>From contact to applied action</small></div>
+<button class="metric attention" id="review-filter" type="button"><div>Needs review <span>↗</span></div><strong id="m-review">—</strong><small>Open human-review queue</small></button>
+</div>
+<div id="banner" class="notice error" hidden role="alert"></div>
+<div class="summary-bar"><div><span id="total-count">0</span> imported conversations <span class="dot-sep">·</span> <span id="inbox-count">0</span> pending intake <span class="dot-sep">·</span> <span id="write-count">0</span> pending TMS writes</div><span class="subtle">Metrics are local action outcomes, not successful deliveries.</span></div>
+<div class="desk">
+<section class="queue panel">
+<div class="panel-title"><div><h2>Shipment queue</h2><p id="queue-count">Loading conversations</p></div><button id="reset" class="plain" type="button">Clear filters</button></div>
+<form id="filters" class="filters">
+<div class="search"><label for="search">Search</label><input id="search" placeholder="Brand or last 6 of AWB" autocomplete="off" maxlength="80"></div>
+<div><label for="state">Status</label><select id="state"><option value="">All statuses</option><option value="human_review">Needs review</option><option value="awaiting_reply">Awaiting reply</option><option value="collecting">Collecting</option><option value="awaiting_confirmation">Confirmation</option><option value="write_pending">Write pending</option><option value="resolved">Resolved</option><option value="closed">Closed</option><option value="opted_out">Opted out</option></select></div>
+<div><label for="reason">Failure reason</label><select id="reason"><option value="">All reasons</option><option value="CUSTOMER_NOT_REACHABLE">Not reachable</option><option value="ADDRESS_ISSUE">Address issue</option><option value="FUTURE_DELIVERY_REQUESTED">Future delivery</option><option value="CUSTOMER_REFUSED">Refused</option><option value="COD_NOT_READY">COD issue</option></select></div>
+<div><label for="language">Language</label><select id="language"><option value="">All languages</option><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">Hindi</option><option value="ta">Tamil</option></select></div>
+<div><label for="owner">Owner</label><select id="owner"><option value="">All owners</option><option value="agent">Agent</option><option value="human">Human</option></select></div>
+<button class="secondary filter-button" type="submit">Apply</button>
+</form>
+<div class="table-wrap"><table><thead><tr><th>Shipment / brand</th><th>Reason / language</th><th>Status / owner</th><th>Updated</th></tr></thead><tbody id="rows"></tbody></table><div id="empty" class="empty" hidden>No matching conversations. Create a sandbox chat or enable background intake.</div></div>
+<div class="pagination"><button id="prev" class="secondary" type="button">← Previous</button><span id="page-label">Page 1</span><button id="next" class="secondary" type="button">Next →</button></div>
+</section>
+<section class="detail panel" aria-label="Shipment details">
+<div id="detail-empty" class="detail-empty"><div class="empty-icon">↗</div><h2>Select a shipment</h2><p>Open a row to view its chat, audit history and ownership controls.</p></div>
+<div id="detail" hidden>
+<div class="detail-header"><div><div class="detail-awb" id="d-awb"></div><h2 id="d-brand"></h2><div class="detail-meta" id="d-meta"></div></div><span id="d-state" class="pill"></span></div>
+<div class="actions"><button id="takeover" class="primary" type="button">Take over</button><button id="resume" class="secondary" type="button">Resume agent</button><button id="customer-link" class="secondary" type="button">Open customer chat ↗</button></div>
+<div id="detail-notice" class="notice" role="status" hidden></div>
+<nav class="tabs" aria-label="Shipment information"><button class="tab active" data-tab="conversation">Chat</button><button class="tab" data-tab="timeline">Timeline</button><button class="tab" data-tab="journal">Write journal</button><button class="tab" data-tab="tms">TMS</button></nav>
+<div id="tab-conversation" class="tab-panel">
+<div class="chat-transcript" id="transcript" role="log" aria-live="polite"></div>
+<form id="reply-form" class="reply"><label for="reply-text" id="reply-label">Take over to respond as the operations desk.</label><textarea id="reply-text" rows="2" maxlength="3000" placeholder="Write a customer message" disabled></textarea><div><span>Do not request OTPs or promise refunds/discounts.</span><button id="send-reply" class="primary" type="submit" disabled>Send reply</button></div></form></div>
+<div id="tab-timeline" class="tab-panel" hidden><div class="section-note">Local audit events, ordered from newest to oldest.</div><ol id="timeline" class="timeline"></ol></div>
+<div id="tab-journal" class="tab-panel" hidden><div class="section-note">Immutable operation IDs, status and retry attempts. Uncertain writes must be reconciled before resuming automation.</div><div id="draft" class="journal-card" hidden></div><div id="journal" class="journal"></div></div>
+<div id="tab-tms" class="tab-panel" hidden><div class="section-note">Read live shipment state on demand to avoid exceeding the TMS quota.</div><button id="read-tms" class="secondary">↻ Read TMS status</button><div id="tms-data" class="tms-data"><p class="subtle">Not fetched yet.</p></div></div>
+</div>
+</section>
+</div>
+</section>
+</main>
+</body></html>

@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS ndr_inbox(
  attempted_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
  next_retry_at TEXT, error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  PRIMARY KEY(tenant,ndr_id));
+CREATE INDEX IF NOT EXISTS timeline_conversation_event ON timeline(conversation_id,event);
+CREATE INDEX IF NOT EXISTS messages_conversation_sender ON messages(conversation_id,sender);
+CREATE INDEX IF NOT EXISTS conversations_tenant_updated ON conversations(tenant,updated_at);
 CREATE INDEX IF NOT EXISTS inbox_due ON ndr_inbox(tenant,state,next_retry_at,attempted_at);
 CREATE TABLE IF NOT EXISTS poll_cursor(
  tenant TEXT PRIMARY KEY, next_page INTEGER NOT NULL DEFAULT 1, completed_scans INTEGER NOT NULL DEFAULT 0,
@@ -124,6 +127,7 @@ class Store:
         with self.tx() as c:
             self._message(c,cid,"customer",text)
             self._event(c,cid,"CUSTOMER_MESSAGE")
+            c.execute("UPDATE conversations SET updated_at=? WHERE id=?",(now(),cid))
     def reply(self,cid,text,*,state=None,lang=None,proposal=None,clear=False,outcome=None,dedupe=None):
         with self.tx() as c:
             if state: c.execute("UPDATE conversations SET state=?,updated_at=? WHERE id=?",(state,now(),cid))
@@ -317,3 +321,90 @@ class Store:
     def finish_chat_request(self,cid,request_id,state="done"):
         with self.tx() as c:
             c.execute("UPDATE chat_requests SET state=? WHERE conversation_id=? AND request_id=?",(state,cid,request_id))
+
+    # Phase 5: tenant-scoped ops read models and atomic handoff operations.
+    def ops_rows(self,tenant):
+        """One local snapshot; no polling TMS per row. Lists omit customer name/phone/address."""
+        with self.tx() as c:
+            rows=c.execute("""SELECT v.id,v.awb,v.state,v.lang,v.owner,v.record,v.created_at,v.updated_at,
+                EXISTS(SELECT 1 FROM timeline t WHERE t.conversation_id=v.id AND t.event='CUSTOMER_CONTACTED') contacted,
+                EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=v.id AND m.sender='customer') responded,
+                (SELECT MIN(o.updated_at) FROM operations o WHERE o.conversation_id=v.id AND o.state='applied'
+                  AND o.action IN ('reattempt','address','payment-mode','rto')) action_resolved_at,
+                EXISTS(SELECT 1 FROM operations o WHERE o.conversation_id=v.id AND o.state='applied'
+                  AND o.action IN ('reattempt','address','payment-mode')) rescue_initiated,
+                EXISTS(SELECT 1 FROM operations o WHERE o.conversation_id=v.id AND o.state IN ('pending','unknown','needs_review')) blocked,
+                EXISTS(SELECT 1 FROM suppression s WHERE s.tenant=v.tenant AND s.customer_hash=v.customer_hash) suppressed
+                FROM conversations v WHERE v.tenant=? ORDER BY v.updated_at DESC,v.id""",(tenant,)).fetchall()
+            result=[]
+            for r in rows:
+                ndr=self.unseal(r["record"])["ndr"]
+                result.append({"id":r["id"],"awb_tail":r["awb"][-6:],"state":"opted_out" if r["suppressed"] else r["state"],
+                    "owner":r["owner"],"language":r["lang"],"reason":ndr.get("reason_code",""),"brand":ndr.get("brand",""),
+                    "created_at":r["created_at"],"updated_at":r["updated_at"],"contacted":bool(r["contacted"]),
+                    "responded":bool(r["responded"]),"action_resolved_at":r["action_resolved_at"],
+                    "rescue_initiated":bool(r["rescue_initiated"]),"blocked":bool(r["blocked"])})
+            return result
+
+    def ops_journal(self,cid):
+        with self.tx() as c:
+            return [dict(r) for r in c.execute("""SELECT id,action,state,attempts,error_code,created_at,updated_at,next_retry_at
+                FROM operations WHERE conversation_id=? ORDER BY created_at,id""",(cid,))]
+
+    def _ops_permitted(self,c,cid,tenant):
+        r=c.execute("SELECT * FROM conversations WHERE id=? AND tenant=?",(cid,tenant)).fetchone()
+        if not r:return None,"not_found"
+        suppressed=c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(tenant,r["customer_hash"])).fetchone()
+        if suppressed or r["state"] in ("resolved","closed","opted_out","write_pending"):
+            return r,"blocked"
+        return r,None
+
+    def ops_handoff(self,cid,tenant,*,takeover,text):
+        """Transition owner and persist announcement/audit atomically. Never resume an ambiguous write."""
+        with self.tx() as c:
+            r,error=self._ops_permitted(c,cid,tenant)
+            if error:return error
+            if takeover:
+                if r["owner"]=="human":return "ok"
+                c.execute("UPDATE conversations SET owner='human',state='human_review',updated_at=? WHERE id=?",(now(),cid))
+                self._event(c,cid,"HUMAN_TAKEOVER")
+                self._message(c,cid,"human",text)
+                self._event(c,cid,"HUMAN_MESSAGE")
+            else:
+                if r["owner"]!="human":return "blocked"
+                if c.execute("SELECT 1 FROM operations WHERE conversation_id=? AND state IN ('pending','unknown','needs_review')",(cid,)).fetchone():
+                    return "unreconciled"
+                # Do not allow a stale "yes" after a handoff to trigger an old proposal.
+                c.execute("""UPDATE conversations SET owner='agent',state='awaiting_reply',proposal=NULL,
+                    revision=revision+1,updated_at=? WHERE id=?""",(now(),cid))
+                self._event(c,cid,"AGENT_RESUMED")
+                self._message(c,cid,"agent",text)
+                self._event(c,cid,"AGENT_MESSAGE")
+            return "ok"
+
+    def ops_human_reply(self,cid,tenant,text,request_id):
+        """Operator message has atomic dedupe, with suppression and ownership check at commit."""
+        with self.tx() as c:
+            r=c.execute("SELECT * FROM conversations WHERE id=? AND tenant=?",(cid,tenant)).fetchone()
+            if not r:return "not_found"
+            dedupe="ops:"+cid+":"+request_id
+            existing=c.execute("SELECT text FROM messages WHERE dedupe=?",(dedupe,)).fetchone()
+            if existing:return "ok" if self.unseal(existing["text"])==text else "conflict"
+            r,error=self._ops_permitted(c,cid,tenant)
+            if error:return error
+            if r["owner"]!="human" or r["state"]!="human_review":return "blocked"
+            self._message(c,cid,"human",text,dedupe)
+            c.execute("UPDATE conversations SET updated_at=? WHERE id=?",(now(),cid))
+            self._event(c,cid,"HUMAN_MESSAGE")
+            return "ok"
+
+    def ops_human_inbound(self,cid,text,lang):
+        """Collect customer replies during takeover without running the automated agent."""
+        with self.tx() as c:
+            r=c.execute("SELECT * FROM conversations WHERE id=?",(cid,)).fetchone()
+            if not r or r["owner"]!="human" or r["state"]!="human_review":return False
+            if c.execute("SELECT 1 FROM suppression WHERE tenant=? AND customer_hash=?",(r["tenant"],r["customer_hash"])).fetchone():return False
+            self._message(c,cid,"customer",text)
+            self._event(c,cid,"CUSTOMER_MESSAGE")
+            c.execute("UPDATE conversations SET lang=?,updated_at=? WHERE id=?",(lang,now(),cid))
+            return True
